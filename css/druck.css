@@ -1,0 +1,85 @@
+/* Mobile Physio Privat – A4-Blatt (Kostenvoranschlag, Rechnung) für Vorschau und Druck. */
+.blatt{ width:210mm; min-height:296mm; padding:12mm 18mm 9mm 22mm; background:#fff; color:#000;
+  font:9.5pt/1.38 Arial,Helvetica,sans-serif; display:flex; flex-direction:column; box-sizing:border-box; }
+.blatt p{ margin:0 0 2.6mm; line-height:1.38; }
+.blatt h1{ font-size:1.37em; margin:3mm 0 2.5mm; }
+.bk{ text-align:right; }
+.bk-praxis{ font-size:1.68em; font-weight:700; color:#1e3a8a; letter-spacing:.2pt; }
+.bk-name{ font-size:1.05em; font-weight:600; }
+.bk-kontakt{ font-size:0.9em; color:#333; }
+.anschrift-reihe{ display:flex; justify-content:space-between; align-items:flex-start; margin-top:6mm; }
+.anschrift{ width:85mm; min-height:30mm; font-size:1.05em; line-height:1.35; }
+.absender{ font-size:0.74em; color:#444; border-bottom:.3pt solid #666; padding-bottom:.6mm; margin-bottom:2mm; display:inline-block; }
+table.info{ border-collapse:collapse; font-size:0.95em; margin-top:4mm; }
+table.info td{ padding:.4mm 0 .4mm 4mm; }
+table.info td:first-child{ color:#444; }
+table.verordnung{ border-collapse:collapse; width:100%; margin:1mm 0 3mm; font-size:0.95em; }
+table.verordnung td{ padding:.6mm 0; vertical-align:top; }
+table.verordnung td:first-child{ width:30mm; color:#444; }
+table.posten{ width:100%; border-collapse:collapse; margin:2mm 0 3mm; font-size:0.95em; }
+table.posten th{ text-align:left; border-bottom:.8pt solid #000; padding:1mm 1.5mm; font-weight:700; }
+table.posten td{ border-bottom:.3pt solid #bbb; padding:1mm 1.5mm; vertical-align:top; }
+table.posten tfoot td{ border-bottom:none; border-top:.8pt solid #000; font-weight:700; font-size:1.05em; padding-top:1.5mm; }
+table.posten .r{ text-align:right; white-space:nowrap; }
+ul.hinweise{ margin:0 0 3mm; padding-left:5mm; font-size:0.95em; }
+.einverstaendnis{ border:.5pt solid #888; padding:3mm 4mm; margin-top:1mm; font-size:0.95em; }
+.einverstaendnis p{ margin:1.5mm 0 0; }
+.sig-reihe{ display:flex; gap:10mm; margin-top:4mm; align-items:flex-end; }
+.sig-feld{ flex:1; display:flex; flex-direction:column; justify-content:flex-end; min-height:18mm; }
+.sig-wert{ font-size:1.05em; padding-bottom:1mm; }
+.sig{ max-height:18mm; max-width:75mm; object-fit:contain; object-position:left bottom; display:block; }
+.sig-leer{ height:14mm; }
+.sig-linie{ border-top:.5pt solid #000; font-size:0.79em; color:#444; padding-top:.6mm; }
+.blatt .klein{ font-size:0.9em; }
+.storno{ border:1.5pt solid #b91c1c; color:#b91c1c; font-weight:700; text-align:center; padding:1.5mm; margin-top:3mm; font-size:1.16em; }
+.spacer{ flex:1; min-height:4mm; }
+.fuss{ display:flex; justify-content:space-between; gap:4mm; border-top:.5pt solid #666; padding-top:2mm; font-size:0.74em; color:#333; line-height:1.35; }
+
+/* Jahresübersicht Steuer: mehrseitig, Kopfzeilen wiederholen, Seitenzahlen */
+.blatt-lang{ width:210mm; padding:14mm 16mm; background:#fff; color:#000; font:9.5pt/1.38 Arial,Helvetica,sans-serif; box-sizing:border-box; }
+.blatt-lang h1{ font-size:1.3em; margin:5mm 0 3mm; }
+.blatt-lang h2{ font-size:1.1em; margin:6mm 0 2mm; break-after:avoid; page-break-after:avoid; }
+.blatt-lang p{ margin:0 0 2.5mm; }
+.blatt-lang .klein{ font-size:0.85em; color:#333; }
+table.ergebnis{ border-collapse:collapse; width:100mm; font-size:1.05em; margin-bottom:3mm; }
+table.ergebnis td{ padding:1mm 0; }
+table.ergebnis tr.summe td{ border-top:.8pt solid #000; font-weight:700; font-size:1.2em; padding-top:1.5mm; }
+table.liste{ width:100%; border-collapse:collapse; font-size:0.92em; }
+table.liste.schmal{ width:120mm; }
+table.liste thead{ display:table-header-group; }
+table.liste tfoot{ display:table-row-group; }
+table.liste th{ text-align:left; border-bottom:.8pt solid #000; padding:1mm 1.5mm; }
+table.liste td{ border-bottom:.3pt solid #bbb; padding:.9mm 1.5mm; vertical-align:top; }
+table.liste tr{ break-inside:avoid; page-break-inside:avoid; }
+table.liste tfoot td{ font-weight:700; border-top:.8pt solid #000; border-bottom:none; }
+table.liste .r{ text-align:right; white-space:nowrap; }
+table.liste.fahrten{ table-layout:fixed; }
+table.liste.fahrten th:nth-child(1){ width:19mm; } table.liste.fahrten th:nth-child(2), table.liste.fahrten th:nth-child(4){ width:17mm; }
+table.liste.fahrten th:nth-child(5){ width:30mm; } table.liste.fahrten th:nth-child(6){ width:13mm; } table.liste.fahrten th:nth-child(7){ width:17mm; }
+.hinweis-klein{ margin-top:8mm !important; font-size:0.8em; color:#444; border-top:.3pt solid #999; padding-top:2mm; }
+.blatt-lang{ page:jahr; }
+@page jahr{
+  size:A4; margin:14mm 14mm 16mm;
+  @bottom-right{ content:"Seite " counter(page) " von " counter(pages); font:8pt Arial,Helvetica,sans-serif; color:#444; }
+  @bottom-left{ content:"Vorbereitung für die Steuererklärung, ersetzt keine Steuerberatung."; font:7pt Arial,Helvetica,sans-serif; color:#666; }
+}
+
+.blatt-lang.fahrtenliste{ page:fahrt; }
+@page fahrt{
+  size:A4; margin:14mm 14mm 16mm;
+  @bottom-right{ content:"Seite " counter(page) " von " counter(pages); font:8pt Arial,Helvetica,sans-serif; color:#444; }
+  @bottom-left{ content:"Fahrtenliste – Fahrten mit dem Privat-Pkw"; font:7pt Arial,Helvetica,sans-serif; color:#666; }
+}
+
+@page{ size:A4; margin:0; }
+#druckWurzel{ display:none; }
+@media print{
+  /* Gedruckt wird nur der eigene Druckbereich, mit fester Breite in mm –
+     unabhängig von der Bildschirmbreite (Korrektur 1.2.0) */
+  html,body{ background:#fff !important; margin:0 !important; padding:0 !important; height:auto !important; min-height:0 !important; width:auto !important; }
+  body > *:not(#druckWurzel){ display:none !important; }
+  #druckWurzel{ display:block !important; margin:0; padding:0; }
+  #druckWurzel .blatt{ width:210mm !important; break-after:auto; page-break-after:auto; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+  #druckWurzel .blatt-lang{ width:182mm !important; padding:0 !important; }
+  #druckWurzel > :last-child, #druckWurzel .blatt-lang > :last-child{ margin-bottom:0 !important; break-after:auto !important; }
+}
