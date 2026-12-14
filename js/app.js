@@ -10,7 +10,7 @@ import { KATEGORIEN, MONATE, naechsteBelegNr, jahresdaten, jahresCsv, jahresHtml
 import { ZUHAUSE, STANDARD_ANLASS, kmText, km10AusText, betragFuer, orteAbgleichen, zuhauseOrt, ortVon, zielText, streckeSchluessel, gemerkt,
   haeufigkeit, vorschlagFuer, kuerzelAm, fehlendeTage, routeKurz, jahresFahrten, fahrtenCsv, fahrtenHtml } from "./fahrten.js";
 
-const VERSION = "1.2.0";
+const VERSION = "1.3.0";
 const SPERRE_MS = 10 * 60 * 1000;
 const BACKUP_TAGE = 14;
 const ZWECK_TRESOR = "mpp-tresor";
@@ -56,6 +56,8 @@ function datenErgaenzen(d) {
   for (const k of ["patienten", "rezepte", "behandlungen", "rechnungen", "ausgaben", "orte", "fahrten"]) if (!Array.isArray(d[k])) d[k] = [];
   if (!d.strecken || typeof d.strecken !== "object" || Array.isArray(d.strecken)) d.strecken = {};
   if (!Array.isArray(d.einstellungen.fahrtIgnoriert)) d.einstellungen.fahrtIgnoriert = [];
+  // Seit 1.3.0: Art des abweichenden Empfängers (ältere Daten = anderer Rechnungsempfänger)
+  for (const p of d.patienten) if (p.re && !p.re.art) p.re.art = "empfaenger";
   if (orteAbgleichen(d, uid)) d._migriert = true;
   if (!d.einstellungen.belegZaehler || typeof d.einstellungen.belegZaehler !== "object") d.einstellungen.belegZaehler = {};
   if (!(d.einstellungen.kmSatz >= 0)) d.einstellungen.kmSatz = 30;
@@ -377,7 +379,7 @@ function viewPatienten() {
   `);
   const zeichne = () => {
     const s = q("#suche").value.trim().toLowerCase();
-    const treffer = liste.filter((p) => !s || [p.vorname, p.nachname, p.plzOrt, p.strasse, p.versicherung, p.telefon].join(" ").toLowerCase().includes(s));
+    const treffer = liste.filter((p) => !s || [p.vorname, p.nachname, p.plzOrt, p.strasse, p.versicherung, p.telefon, p.re && p.re.aktiv ? p.re.name : ""].join(" ").toLowerCase().includes(s));
     q("#liste").innerHTML = treffer.length ? treffer.map((p) => {
       const rz = daten.rezepte.filter((r) => r.patientId === p.id && !r.abgeschlossen);
       return `<a class="listeneintrag" href="#/patient/${p.id}">
@@ -393,6 +395,16 @@ function viewPatienten() {
 
 function feld(id, label, wert, typ = "text", extra = "") {
   return `<label for="${id}">${label}</label><input id="${id}" type="${typ}" value="${esc(wert ?? "")}" ${extra}>`;
+}
+
+// Postanschriften anderer Patienten (z. B. Berufsbetreuer mit mehreren Betreuten)
+function postVorlagen(ohneId) {
+  const gesehen = new Set();
+  return daten.patienten.filter((x) => x.id !== ohneId && x.re && x.re.aktiv && x.re.name).filter((x) => {
+    const k = [x.re.name, x.re.strasse, x.re.plzOrt].join("|").toLowerCase();
+    if (gesehen.has(k)) return false;
+    gesehen.add(k); return true;
+  }).map((x) => `<option value="${x.id}">${esc(x.re.name)}, ${esc(x.re.strasse)}, ${esc(x.re.plzOrt)}</option>`).join("");
 }
 
 function viewPatientForm(id) {
@@ -413,20 +425,61 @@ function viewPatientForm(id) {
       ${feld("telefon", "Telefon", p.telefon, "tel")}
       ${feld("versicherung", "Versicherung", p.versicherung, "text", 'placeholder="z. B. PKV / Beihilfe"')}
       <label for="notiz">Notiz</label><textarea id="notiz" rows="3">${esc(p.notiz || "")}</textarea>
-      <label class="check"><input type="checkbox" id="reAktiv" ${re.aktiv ? "checked" : ""}> Abweichender Rechnungsempfänger (Angehörige/Betreuer)</label>
+    </form>
+    <form id="pf2" class="card">
+      <h2>Rechnung und Post</h2>
+      <label for="reArt">Kostenvoranschlag und Rechnung gehen</label>
+      <select id="reArt">
+        <option value="patient" ${!re.aktiv ? "selected" : ""}>an den Patienten selbst</option>
+        <option value="post" ${re.aktiv && re.art === "post" ? "selected" : ""}>auf Patient, Post an Betreuer (c/o)</option>
+        <option value="empfaenger" ${re.aktiv && re.art !== "post" ? "selected" : ""}>an anderen Empfänger (zahlt selbst)</option>
+      </select>
+      <p id="reInfo" class="muted"></p>
       <div id="reBox" class="unterbox ${re.aktiv ? "" : "versteckt"}">
+        ${postVorlagen(p.id) ? `<label for="reVorlage">Bereits hinterlegte Postanschrift übernehmen</label><select id="reVorlage"><option value="">–</option>${postVorlagen(p.id)}</select>` : ""}
         ${feld("reName", "Name", re.name, "text", 'placeholder="z. B. Frau Maria Schulz"')}
-        ${feld("reZusatz", "Zusatz (optional)", re.zusatz, "text", 'placeholder="z. B. Betreuerin von …"')}
+        ${feld("reZusatz", "Zusatz (optional)", re.zusatz, "text", 'placeholder="z. B. Betreuerin, Betreuungsbüro …"')}
         ${feld("reStrasse", "Straße", re.strasse)}
         ${feld("rePlzOrt", "PLZ Ort", re.plzOrt)}
-        ${feld("reBriefanrede", "Anrede im Brief", re.briefanrede, "text", 'placeholder="z. B. Sehr geehrte Frau Schulz"')}
+        ${feld("reBriefanrede", "Anrede im Brief", re.briefanrede, "text", "")}
       </div>
-      <button type="submit">Speichern</button>
+      <div id="reVorschau" class="adress-vorschau"></div>
+      <button type="submit" form="pf">Speichern</button>
       <div id="msg"></div>
     </form>
     ${id ? `<div class="card"><button type="button" id="archivBtn" class="secondary">${p.archiviert ? "Aus dem Archiv holen" : "Patient archivieren"}</button></div>` : ""}
   `, { zurueck: id ? `#/patient/${id}` : "#/" });
-  q("#reAktiv").onchange = () => q("#reBox").classList.toggle("versteckt", !q("#reAktiv").checked);
+  const reLesen = () => {
+    const art = q("#reArt").value;
+    return { aktiv: art !== "patient", art: art === "post" ? "post" : "empfaenger", name: q("#reName").value.trim(), zusatz: q("#reZusatz").value.trim(),
+      strasse: q("#reStrasse").value.trim(), plzOrt: q("#rePlzOrt").value.trim(), briefanrede: q("#reBriefanrede").value.trim() };
+  };
+  const reZeigen = () => {
+    const art = q("#reArt").value;
+    q("#reBox").classList.toggle("versteckt", art === "patient");
+    q("#reInfo").textContent = art === "post"
+      ? "Rechnung und Kostenvoranschlag lauten auf den Patienten. Zugestellt wird an die Adresse unten (z. B. Betreuer oder Angehörige)."
+      : art === "empfaenger" ? "Rechnung und Kostenvoranschlag lauten auf eine andere Person, die selbst bezahlt." : "Rechnung und Post an die Adresse des Patienten.";
+    const anr = q("#anrede").value, nn = q("#nachname").value.trim(), vn = q("#vorname").value.trim();
+    q("#reBriefanrede").placeholder = art === "post"
+      ? (anr === "Frau" ? `leer = Sehr geehrte Frau ${nn}` : anr === "Herr" ? `leer = Sehr geehrter Herr ${nn}` : `leer = Guten Tag ${vn} ${nn}`)
+      : "z. B. Sehr geehrte Frau Schulz";
+    const probe = { anrede: anr, vorname: vn, nachname: nn, strasse: q("#strasse").value.trim(), plzOrt: q("#plzOrt").value.trim(), re: reLesen() };
+    const empf = empfaengerVon(probe);
+    q("#reVorschau").innerHTML = `<div class="muted klein">So steht die Anschrift im Brief:</div><div>${empf.zeilen.map(esc).join("<br>")}</div>
+      <div class="muted klein mt-klein">${esc(empf.briefanrede)},</div>`;
+  };
+  qa("#pf input, #pf select, #pf2 input, #pf2 select").forEach((el) => el.addEventListener("input", reZeigen));
+  q("#reArt").onchange = reZeigen;
+  const vl = q("#reVorlage");
+  if (vl) vl.onchange = () => {
+    const quelle = daten.patienten.find((x) => x.id === vl.value);
+    if (!quelle) return;
+    for (const k of ["name", "zusatz", "strasse", "plzOrt", "briefanrede"]) q("#re" + k[0].toUpperCase() + k.slice(1)).value = quelle.re[k] || "";
+    if (quelle.re.art === "post") q("#reBriefanrede").value = "";
+    reZeigen();
+  };
+  reZeigen();
   q("#pf").onsubmit = async (ev) => {
     ev.preventDefault();
     const v = (k) => q("#" + k).value.trim();
@@ -434,9 +487,9 @@ function viewPatientForm(id) {
     const neu = {
       ...p, id: p.id || uid(), anrede: v("anrede"), vorname: v("vorname"), nachname: v("nachname"), geburtsdatum: v("geburtsdatum"),
       strasse: v("strasse"), plzOrt: v("plzOrt"), telefon: v("telefon"), versicherung: v("versicherung"), notiz: q("#notiz").value.trim(),
-      re: { aktiv: q("#reAktiv").checked, name: v("reName"), zusatz: v("reZusatz"), strasse: v("reStrasse"), plzOrt: v("rePlzOrt"), briefanrede: v("reBriefanrede") },
+      re: reLesen(),
     };
-    if (neu.re.aktiv && !neu.re.name) return fehler("#msg", "Bitte den Namen des Rechnungsempfängers eintragen oder den Haken entfernen.");
+    if (neu.re.aktiv && (!neu.re.name || !neu.re.strasse || !neu.re.plzOrt)) return fehler("#msg", "Bitte Name, Straße und PLZ Ort der Postanschrift eintragen – oder „an den Patienten selbst“ wählen.");
     if (id) Object.assign(p, neu); else daten.patienten.push({ ...neu, erstellt: Date.now() });
     orteAbgleichen(daten, uid);
     await speichern();
@@ -462,7 +515,7 @@ function viewPatient(id) {
       ${esc(p.strasse || "")}${p.strasse ? "<br>" : ""}${esc(p.plzOrt || "")}
       ${p.telefon ? `<br><a href="tel:${esc(p.telefon)}">${esc(p.telefon)}</a>` : ""}
       ${p.versicherung ? `<br><span class="muted">${esc(p.versicherung)}</span>` : ""}</p>
-      ${p.re && p.re.aktiv ? `<p class="muted">Rechnung an: ${esc(empf.zeilen.join(", "))}</p>` : ""}
+      ${p.re && p.re.aktiv ? `<p class="muted">${p.re.art === "post" ? "Rechnung auf den Patienten, Post an" : "Rechnung an"}: ${esc(empf.zeilen.slice(p.re.art === "post" ? 1 : 0).join(", "))}</p>` : ""}
       ${p.notiz ? `<p class="notiz">${esc(p.notiz)}</p>` : ""}
       <a class="btn secondary" href="#/patient/${id}/bearbeiten">Bearbeiten</a>
     </div>

@@ -28,22 +28,34 @@ export function patientName(p) {
   return [p.vorname, p.nachname].filter(Boolean).join(" ");
 }
 
-// Empfänger des Briefs: abweichender Rechnungsempfänger oder Patient.
+function patientBriefanrede(p) {
+  if (p.anrede === "Frau") return `Sehr geehrte Frau ${p.nachname}`;
+  if (p.anrede === "Herr") return `Sehr geehrter Herr ${p.nachname}`;
+  return `Guten Tag ${patientName(p)}`;
+}
+
+// Empfänger des Briefs. p.re.art (seit 1.3.0):
+//   "post"       = Rechnung auf den Patienten, Zustellung an Betreuer/Angehörige (c/o)
+//   "empfaenger" = anderer Rechnungsempfänger (Standard für ältere Daten)
 export function empfaengerVon(p) {
+  const name = [p.anrede, p.vorname, p.nachname].filter(Boolean).join(" ");
   if (p.re && p.re.aktiv && p.re.name) {
+    if (p.re.art === "post") {
+      return {
+        zeilen: [name, `c/o ${p.re.name}`, p.re.zusatz, p.re.strasse, p.re.plzOrt].filter(Boolean),
+        briefanrede: (p.re.briefanrede || "").trim() || patientBriefanrede(p),
+        name: p.re.name, // unterschreibt in der Regel den Kostenvoranschlag
+      };
+    }
     return {
       zeilen: [p.re.name, p.re.zusatz, p.re.strasse, p.re.plzOrt].filter(Boolean),
       briefanrede: (p.re.briefanrede || "").trim() || "Guten Tag",
       name: p.re.name,
     };
   }
-  const name = [p.anrede, p.vorname, p.nachname].filter(Boolean).join(" ");
-  let briefanrede = `Guten Tag ${patientName(p)}`;
-  if (p.anrede === "Frau") briefanrede = `Sehr geehrte Frau ${p.nachname}`;
-  if (p.anrede === "Herr") briefanrede = `Sehr geehrter Herr ${p.nachname}`;
   return {
     zeilen: [name, p.strasse, p.plzOrt].filter(Boolean),
-    briefanrede,
+    briefanrede: patientBriefanrede(p),
     name: patientName(p),
   };
 }
