@@ -89,8 +89,10 @@ table.mini tr.summe td{ font-weight:700; border-bottom:none; }
 table.preise{ width:100%; border-collapse:collapse; font-size:13px; }
 table.preise td,table.preise th{ padding:4px 3px; border-bottom:1px solid #eef2f7; text-align:left; }
 table.preise input{ padding:6px 7px; font-size:14px; border-radius:8px; }
-table.preise .pr-pos{ width:74px; }
-table.preise .pr-gkv{ width:76px; text-align:right; }
+table.preise{ table-layout:fixed; }
+table.preise th:last-child,table.preise td:last-child{ width:6.2em; }
+table.preise .pr-gkv{ width:100%; text-align:right; }
+table.preise td:first-child{ overflow-wrap:anywhere; }
 hr{ border:none; border-top:1px solid var(--border); margin:16px 0 4px; }
 nav.unten{ position:fixed; bottom:0; left:0; right:0; background:#fff; border-top:1px solid var(--border); display:flex; padding-bottom:env(safe-area-inset-bottom); z-index:10; }
 nav.unten a{ flex:1; display:flex; flex-direction:column; align-items:center; padding:8px 0 10px; color:var(--muted); text-decoration:none; font-size:20px; }

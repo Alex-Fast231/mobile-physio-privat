@@ -128,18 +128,18 @@ function verordnungBlock(v) {
 function postenTabelle(zeilen, summe, summeText) {
   return `
     <table class="posten">
-      <thead><tr><th>Pos.-Nr.</th><th>Leistung</th><th class="r">Menge</th><th class="r">Einzelpreis</th><th class="r">Betrag</th></tr></thead>
+      <thead><tr><th>Leistung</th><th class="r">Menge</th><th class="r">Einzelpreis</th><th class="r">Betrag</th></tr></thead>
       <tbody>
-        ${zeilen.map((z) => `<tr><td>${esc(z.pos)}</td><td>${esc(z.name)}</td><td class="r">${z.menge}</td><td class="r">${euro(z.einzelpreis)}</td><td class="r">${euro(z.betrag)}</td></tr>`).join("")}
+        ${zeilen.map((z) => `<tr><td>${esc(z.name)}</td><td class="r">${z.menge}</td><td class="r">${euro(z.einzelpreis)}</td><td class="r">${euro(z.betrag)}</td></tr>`).join("")}
       </tbody>
-      <tfoot><tr><td colspan="4">${esc(summeText)}</td><td class="r">${euro(summe)}</td></tr></tfoot>
+      <tfoot><tr><td colspan="3">${esc(summeText)}</td><td class="r">${euro(summe)}</td></tr></tfoot>
     </table>`;
 }
 
 // daten: { e (Einstellungen-Briefkopf), patient, rezept, kalk, kv (Unterschrift oder null), datum }
 // Momentaufnahme für den unterschriebenen Kostenvoranschlag: alles, was auf dem
 // Blatt steht, damit spätere Änderungen (Briefkopf, Adresse) ihn nicht verändern.
-export function kvMomentaufnahme({ e, patient, rezept, kalk, datum }) {
+export function kvMomentaufnahme({ e, patient, rezept, kalk, datum, textStand }) {
   const kopie = (o) => JSON.parse(JSON.stringify(o));
   return {
     e: { praxis: e.praxis, name: e.name, zusatz: e.zusatz, strasse: e.strasse, plzOrt: e.plzOrt, telefon: e.telefon, email: e.email,
@@ -150,14 +150,24 @@ export function kvMomentaufnahme({ e, patient, rezept, kalk, datum }) {
       termine: rezept.termine, frequenz: rezept.frequenz },
     kalk: kopie(kalk),
     datum,
+    ...(textStand ? { textStand } : {}),
   };
 }
 
 // ersetzt: null oder { am: ISO-Datum|null }
-export function kostenvoranschlagHtml({ e, patient, rezept, kalk, kv, datum, ersetzt = null }) {
+// Seit 1.5.0 (textStand 2): Preise „auf Grundlage“ der GKV-Sätze, GKV-Vorgaben zur Behandlung gelten nicht.
+// Ältere unterschriebene Kostenvoranschläge (ohne textStand) behalten ihren damaligen Wortlaut.
+export function grundlageText(faktor, hbHinweis) {
+  return `Die Preise berechnen sich auf Grundlage der GKV-Vergütungssätze mit dem Faktor ${faktorText(faktor)}${hbHinweis}.`;
+}
+export const HINWEIS_PRIVAT = "Es handelt sich um eine Privatleistung. Die GKV-Sätze dienen nur als Berechnungsgrundlage. Die Vorgaben der gesetzlichen Krankenversicherung zu Behandlungsdauer und Ablauf gelten nicht.";
+export const HINWEIS_15 = "KG und Manuelle Lymphdrainage werden je 15 Minuten Behandlungszeit berechnet.";
+const mit15 = (zeilen) => (zeilen || []).some((z) => z.preisId === "kg" || /^mld_/.test(z.preisId || ""));
+
+export function kostenvoranschlagHtml({ e, patient, rezept, kalk, kv, datum, ersetzt = null, textStand = 2 }) {
   const empf = empfaengerVon(patient);
-  const zeilen = kalk.zeilen.map((z) => ({ pos: z.pos, name: z.name, menge: z.menge, einzelpreis: z.einzelpreis, betrag: z.betrag }));
-  if (kalk.hb) zeilen.push({ pos: kalk.hb.pos, name: kalk.hb.name, menge: kalk.hb.menge, einzelpreis: kalk.hb.einzelpreis, betrag: kalk.hb.betrag });
+  const zeilen = kalk.zeilen.map((z) => ({ name: z.name, menge: z.menge, einzelpreis: z.einzelpreis, betrag: z.betrag }));
+  if (kalk.hb) zeilen.push({ name: kalk.hb.name, menge: kalk.hb.menge, einzelpreis: kalk.hb.einzelpreis, betrag: kalk.hb.betrag });
   const v = {
     arzt: rezept.arzt, arztOrt: rezept.arztOrt, ausstellung: rezept.ausstellung, diagnose: rezept.diagnose,
     verordnet: verordnetText(kalk), termine: rezept.termine, frequenz: rezept.frequenz,
@@ -174,10 +184,11 @@ export function kostenvoranschlagHtml({ e, patient, rezept, kalk, kv, datum, ers
     <h1>Kostenvoranschlag für Physiotherapie (Privatbehandlung)</h1>
     <p>${esc(empf.briefanrede)},</p>
     <p>für die ärztlich verordnete Behandlung von ${esc(patientMitAnrede(patient))} erhalten Sie folgenden Kostenvoranschlag.
-    Vereinbart werden die GKV-Sätze mit dem Faktor ${faktorText(kalk.faktor)}${hbHinweis}.</p>
+    ${textStand >= 2 ? grundlageText(kalk.faktor, hbHinweis) : `Vereinbart werden die GKV-Sätze mit dem Faktor ${faktorText(kalk.faktor)}${hbHinweis}.`}</p>
     ${verordnungBlock(v)}
     ${postenTabelle(zeilen, kalk.gesamt, "Gesamtsumme (voraussichtlich)")}
     <ul class="hinweise">
+      ${textStand >= 2 ? `<li>${HINWEIS_PRIVAT}</li>${mit15(kalk.zeilen) ? `<li>${HINWEIS_15}</li>` : ""}` : ""}
       <li>Abgerechnet wird nur, was tatsächlich erbracht wurde.</li>
       <li>Die Rechnung ist unabhängig von der Erstattung durch Versicherung oder Beihilfe zu bezahlen.</li>
       <li>Umsatzsteuerfrei nach § 4 Nr. 14 Buchst. a UStG.</li>
@@ -213,7 +224,7 @@ export function rechnungHtml(r) {
     ${verordnungBlock(d.verordnung)}
     <table class="verordnung">
       <tr><td>Behandlungstage</td><td>${esc(tage)} (${d.tage.length})</td></tr>
-      <tr><td>Vergütung</td><td>Vereinbart: GKV-Sätze mit Faktor ${faktorText(d.faktor)}${hbHinweis}</td></tr>
+      <tr><td>Vergütung</td><td>${d.textStand >= 2 ? `Privatleistung, berechnet auf Grundlage der GKV-Vergütungssätze mit Faktor ${faktorText(d.faktor)}${hbHinweis}${d.mit15 ? ". KG und Lymphdrainage je 15 Minuten Behandlungszeit" : ""}` : `Vereinbart: GKV-Sätze mit Faktor ${faktorText(d.faktor)}${hbHinweis}`}</td></tr>
     </table>
     ${postenTabelle(d.zeilen, d.summe, "Rechnungsbetrag")}
     <p class="klein">Die Leistungen sind nach § 4 Nr. 14 Buchst. a UStG von der Umsatzsteuer befreit.</p>

@@ -1,7 +1,7 @@
 // Mobile Physio Privat – App (Ansichten, Ablauf, Sperre, Backup).
 import * as K from "./krypto.js";
 import * as S from "./speicher.js";
-import { STANDARD_PREISE, ENTFERNTE_POSITIONEN, FAKTOREN, euro, faktorText, centAusText, centAlsText, preisPosition, gkvBasis, malFaktor,
+import { STANDARD_PREISE, ENTFERNTE_POSITIONEN, MLD_NEU, FAKTOREN, euro, faktorText, centAusText, centAlsText, preisPosition, gkvBasis, malFaktor,
   rezeptKalkulation, preisFingerabdruck, rechnungsPositionen } from "./preise.js";
 import { esc, datumDe, heuteIso, plusTage, patientName, empfaengerVon, patientMitAnrede, verordnetText,
   kostenvoranschlagHtml, kvMomentaufnahme, rechnungHtml } from "./dokumente.js";
@@ -10,7 +10,7 @@ import { KATEGORIEN, MONATE, naechsteBelegNr, jahresdaten, jahresCsv, jahresHtml
 import { ZUHAUSE, STANDARD_ANLASS, kmText, km10AusText, betragFuer, orteAbgleichen, zuhauseOrt, ortVon, zielText, streckeSchluessel, gemerkt,
   haeufigkeit, vorschlagFuer, kuerzelAm, fehlendeTage, routeKurz, jahresFahrten, fahrtenCsv, fahrtenHtml } from "./fahrten.js";
 
-const VERSION = "1.4.0";
+const VERSION = "1.5.0";
 const SPERRE_MS = 10 * 60 * 1000;
 const BACKUP_TAGE = 14;
 const ZWECK_TRESOR = "mpp-tresor";
@@ -54,6 +54,9 @@ function datenErgaenzen(d) {
   d.einstellungen = { ...s.einstellungen, ...(d.einstellungen || {}) };
   // neue Standard-Positionen ergänzen, vorhandene Preise behalten
   for (const p of STANDARD_PREISE) if (!d.einstellungen.preise.find((x) => x.id === p.id)) d.einstellungen.preise.push({ ...p });
+  // Reihenfolge wie in der Standardliste (neue Positionen nicht ans Ende), entfernte zuletzt
+  const rang = (x) => { const i = STANDARD_PREISE.findIndex((p) => p.id === x.id); return i < 0 ? 999 : i; };
+  d.einstellungen.preise.sort((a, b) => rang(a) - rang(b));
   for (const k of ["patienten", "rezepte", "behandlungen", "rechnungen", "ausgaben", "orte", "fahrten"]) if (!Array.isArray(d[k])) d[k] = [];
   if (!d.strecken || typeof d.strecken !== "object" || Array.isArray(d.strecken)) d.strecken = {};
   if (!Array.isArray(d.einstellungen.fahrtIgnoriert)) d.einstellungen.fahrtIgnoriert = [];
@@ -67,6 +70,17 @@ function datenErgaenzen(d) {
   if (typeof d.einstellungen.unterschriftOrt !== "string") d.einstellungen.unterschriftOrt = "Stammham";
   // Seit 1.4.0: Kinder-ZNS, KMT und Heißluft nicht mehr auswählbar (alte Rezepte behalten sie)
   for (const pr of d.einstellungen.preise) if (ENTFERNTE_POSITIONEN.includes(pr.id)) pr.entfernt = true;
+  // Seit 1.5.0: MLD in 15-Minuten-Schritten. Rezepte ohne gültige Unterschrift auf die neuen Positionen umstellen;
+  // gültig unterschriebene behalten ihre alten Positionen und Preise.
+  if (!d.einstellungen.mld15) {
+    for (const r of d.rezepte) {
+      const gueltig = r.kv && r.kv.bild && !r.kv.ungueltig && r.kv.fingerabdruck === preisFingerabdruck(r);
+      if (gueltig || r.abgeschlossen) continue;
+      for (const z of r.zeilen || []) if (MLD_NEU[z.preisId]) z.preisId = MLD_NEU[z.preisId];
+    }
+    d.einstellungen.mld15 = true;
+    d._migriert = true;
+  }
   // Seit 1.4.0: Faktor Hausbesuch je Rezept. Bisheriges Verhalten übernehmen, gültige Unterschriften bleiben gültig.
   for (const r of d.rezepte) {
     if (r.hbFaktor) continue;
@@ -681,10 +695,10 @@ function viewRezeptForm(id, patientId) {
       const pp = preisPosition(E().preise, z.preisId);
       const basis = gkvBasis(E().preise, z.preisId);
       const ep = malFaktor(basis, arbeit.faktor);
-      q(".hm-preis", el).innerHTML = `${esc(pp.pos)} · GKV ${euro(basis)}${pp.wieKg ? " (= KG)" : ""} × ${faktorText(arbeit.faktor)} = <strong>${euro(ep)}</strong> je Einheit · Menge ${z.einheiten * z.anzahl} = ${euro(ep * z.einheiten * z.anzahl)}`;
+      q(".hm-preis", el).innerHTML = `${pp.wieKg ? `KG-Satz${(pp.kgMal || 1) > 1 ? ` × ${pp.kgMal}` : ""} = ${euro(basis)}` : `GKV ${euro(basis)}`} × ${faktorText(arbeit.faktor)} = <strong>${euro(ep)}</strong> je Einheit · Menge ${z.einheiten * z.anzahl} = ${euro(ep * z.einheiten * z.anzahl)}`;
     });
     q("#kalk").innerHTML = `
-      ${kalk.hb ? `<div>${esc(kalk.hb.pos)} Hausbesuch: GKV ${euro(preisPosition(E().preise, kalk.hb.preisId).gkv)}${" × " + faktorText(arbeit.hbFaktor)} = ${euro(kalk.hb.einzelpreis)} × ${kalk.hb.menge}</div>` : ""}
+      ${kalk.hb ? `<div>Hausbesuch: GKV ${euro(preisPosition(E().preise, kalk.hb.preisId).gkv)}${" × " + faktorText(arbeit.hbFaktor)} = ${euro(kalk.hb.einzelpreis)} × ${kalk.hb.menge}</div>` : ""}
       <div class="kalk-zahl"><span>Preis pro Termin</span><strong>${euro(kalk.proTermin)}</strong></div>
       <div class="kalk-zahl gross"><span>Gesamtsumme</span><strong>${euro(kalk.gesamt)}</strong></div>`;
     const geaendert = warSigniert && preisFingerabdruck(arbeit) !== altFp;
@@ -955,7 +969,7 @@ function viewUnterschrift(id) {
       fingerabdruck: preisFingerabdruck(r),
       eingefroren,
       // alles, was auf dem Blatt steht, eingefroren (wie rn.doc bei der Rechnung)
-      doc: kvMomentaufnahme({ e: E(), patient: p, rezept: r, kalk: eingefroren, datum }),
+      doc: kvMomentaufnahme({ e: E(), patient: p, rezept: r, kalk: eingefroren, datum, textStand: 2 }),
     };
     await speichern();
     meldung("Unterschrift gespeichert. Preise eingefroren.");
@@ -1083,7 +1097,8 @@ function viewRechnungErstellen(id) {
         empfaenger: empfaengerVon(p),
         patient: { name: patientName(p), mitAnrede: patientMitAnrede(p), geburtsdatum: p.geburtsdatum },
         verordnung: { arzt: r.arzt, arztOrt: r.arztOrt, ausstellung: r.ausstellung, diagnose: r.diagnose, verordnet: verordnetText(kalk), termine: r.termine, frequenz: r.frequenz },
-        kvDatum: r.kv.datum, faktor: kalk.faktor, hbFaktor: kalk.hbFaktor, faktorHausbesuch: kalk.faktorHausbesuch, hatHausbesuch: pos.zeilen.some((z) => kalk.hb && z.pos === kalk.hb.pos),
+        kvDatum: r.kv.datum, faktor: kalk.faktor, hbFaktor: kalk.hbFaktor, faktorHausbesuch: kalk.faktorHausbesuch, hatHausbesuch: !!kalk.hb && pos.zeilen.some((z) => z.hb || (z.pos && z.pos === kalk.hb.pos)), textStand: 2,
+        mit15: kalk.zeilen.some((z) => (z.preisId === "kg" || /^mld_/.test(z.preisId || "")) && pos.zeilen.some((y) => y.name === z.name)),
         tage, zeilen: pos.zeilen, summe: pos.summe, zahlungsziel: e.zahlungsziel,
       },
     };
@@ -1293,14 +1308,14 @@ function viewEinstellungen() {
       </details>
       <details class="card">
         <summary><h2>Preisliste (GKV, 1 Einheit)</h2></summary>
+        <p class="muted">KG zählt als 15 Minuten. Manuelle Lymphdrainage wird je 15 Minuten zum KG-Satz berechnet (30 Min. = 2 × KG, 45 Min. = 3 × KG, 60 Min. = 4 × KG).</p>
         <p class="muted">Stand: GKV-Preisliste Physiotherapie ab 01.01.2026. Geänderte Preise gelten nur für Rezepte, deren Kostenvoranschlag noch nicht unterschrieben ist.</p>
         <table class="preise">
-          <thead><tr><th>Pos.-Nr.</th><th>Leistung</th><th class="r">GKV €</th></tr></thead>
+          <thead><tr><th>Leistung</th><th class="r">GKV €</th></tr></thead>
           <tbody>
           ${e.preise.filter((p) => !p.entfernt).map((p) => `<tr>
-            <td><input class="pr-pos" data-id="${p.id}" value="${esc(p.pos)}" aria-label="Positionsnummer"></td>
             <td>${esc(p.name)}</td>
-            <td class="r">${p.wieKg ? `<span class="muted">= KG</span>` : `<input class="pr-gkv" data-id="${p.id}" value="${esc(centAlsText(p.gkv))}" inputmode="decimal" aria-label="Preis">`}</td>
+            <td class="r">${p.wieKg ? `<span class="muted">= KG${(p.kgMal || 1) > 1 ? " × " + p.kgMal : ""}</span>` : `<input class="pr-gkv" data-id="${p.id}" value="${esc(centAlsText(p.gkv))}" inputmode="decimal" aria-label="Preis">`}</td>
           </tr>`).join("")}
           </tbody>
         </table>
@@ -1349,7 +1364,6 @@ function viewEinstellungen() {
       if (c === null) return fehler("#msg", `Ungültiger Preis: „${inp.value}“`);
       preise.find((p) => p.id === inp.dataset.id).gkv = c;
     }
-    for (const inp of qa(".pr-pos")) preise.find((p) => p.id === inp.dataset.id).pos = inp.value.trim();
     const kmSatz = centAusText(v("kmSatz"));
     if (kmSatz === null) return fehler("#msg", "Bitte einen gültigen Kilometersatz eintragen, z. B. 0,30.");
     const naechste = parseInt(v("rnNaechste"), 10);
@@ -1367,11 +1381,10 @@ function viewEinstellungen() {
     render();
   };
   q("#preiseStandard").onclick = () => {
-    if (!confirm("Alle Preise und Positionsnummern auf den Stand 01.01.2026 zurücksetzen? (Wird erst mit „Einstellungen speichern“ übernommen.)")) return;
+    if (!confirm("Alle Preise auf den Stand 01.01.2026 zurücksetzen? (Wird erst mit „Einstellungen speichern“ übernommen.)")) return;
     for (const p of STANDARD_PREISE) {
       const g = q(`.pr-gkv[data-id="${p.id}"]`);
       if (g) g.value = centAlsText(p.gkv);
-      q(`.pr-pos[data-id="${p.id}"]`).value = p.pos;
     }
   };
   q("#bkExport").onclick = async () => {
@@ -1422,7 +1435,7 @@ function backupLesen(text) {
 // ---------- Kostenvoranschläge (Übersicht, seit 1.1.0) ----------
 function kvHtmlAusDoc(kv, ersetzt) {
   const d = kv.doc;
-  return kostenvoranschlagHtml({ e: d.e, patient: d.patient, rezept: d.rezept, kalk: d.kalk, kv, datum: d.datum, ersetzt });
+  return kostenvoranschlagHtml({ e: d.e, patient: d.patient, rezept: d.rezept, kalk: d.kalk, kv, datum: d.datum, ersetzt, textStand: d.textStand || 1 });
 }
 
 // Alle unterschriebenen Kostenvoranschläge: gültige (r.kv) und ersetzte (r.kvAlt).
