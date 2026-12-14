@@ -7,26 +7,34 @@ export const STANDARD_PREISE = [
   { id: "zns_bob", pos: "X0710", name: "KG-ZNS Erwachsene nach Bobath", gkv: 4706 },
   { id: "zns_voj", pos: "X0711", name: "KG-ZNS Erwachsene nach Vojta", gkv: 4706 },
   { id: "zns_pnf", pos: "X0712", name: "KG-ZNS Erwachsene, PNF", gkv: 4706 },
-  { id: "znsk_bob", pos: "X0708", name: "KG-ZNS Kinder nach Bobath", gkv: 5883 },
-  { id: "znsk_voj", pos: "X0709", name: "KG-ZNS Kinder nach Vojta", gkv: 5883 },
   { id: "mt",      pos: "X1201", name: "Manuelle Therapie (MT)", gkv: 3559 },
   { id: "mld30",   pos: "X0205", name: "Manuelle Lymphdrainage 30 Min.", gkv: 3597, wieKg: true },
   { id: "mld45",   pos: "X0201", name: "Manuelle Lymphdrainage 45 Min.", gkv: 5394, wieKg: true },
   { id: "mld60",   pos: "X0202", name: "Manuelle Lymphdrainage 60 Min.", gkv: 7194, wieKg: true },
   { id: "kompr",   pos: "X0204", name: "Kompressionsbandagierung einer Extremität", gkv: 2292 },
-  { id: "kmt",     pos: "X0106", name: "Klassische Massagetherapie (KMT)", gkv: 2163 },
   { id: "fango",   pos: "X1501", name: "Warmpackung (Fango)", gkv: 1616 },
   { id: "rolle",   pos: "X1530", name: "Heiße Rolle", gkv: 1347 },
-  { id: "luft",    pos: "X1517", name: "Wärmetherapie Heißluft", gkv: 743 },
   { id: "kaelte",  pos: "X1534", name: "Kältetherapie", gkv: 1195 },
   { id: "hb",      pos: "X9950", name: "Hausbesuch inkl. Wegegeld (Einsatzpauschale)", gkv: 2278, hausbesuch: true },
   { id: "hbse",    pos: "X9951", name: "Hausbesuch in sozialer Einrichtung inkl. Wegegeld, je Patient", gkv: 1309, hausbesuch: true },
 ];
 
+// Seit 1.4.0 nicht mehr auswählbar. Bleiben in vorhandenen Daten erhalten (alte Rezepte).
+export const ENTFERNTE_POSITIONEN = ["znsk_bob", "znsk_voj", "kmt", "luft"];
+
 export const FAKTOREN = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
 
 export function euro(cent) {
   return (cent / 100).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
+}
+
+// Text zum Hausbesuchs-Faktor für Kostenvoranschlag und Rechnung.
+// k: { faktor, hbFaktor?, faktorHausbesuch? } (ältere Momentaufnahmen haben nur faktorHausbesuch)
+export function hbFaktorHinweis(k) {
+  const hbF = k.hbFaktor || (k.faktorHausbesuch ? k.faktor : 10);
+  if (hbF === k.faktor) return "auch für den Hausbesuch";
+  if (hbF === 10) return "Hausbesuch zum einfachen GKV-Satz";
+  return `Hausbesuch mit Faktor ${faktorText(hbF)}`;
 }
 
 export function faktorText(f) {
@@ -69,6 +77,8 @@ export function malFaktor(cent, faktor) {
 export function rezeptKalkulation(rezept, einstellungen) {
   const preise = einstellungen.preise;
   const f = rezept.faktor || 10;
+  // Faktor Hausbesuch je Rezept (seit 1.4.0); ältere Rezepte: Einstellung „Faktor auch auf Hausbesuch“
+  const hbF = rezept.hbFaktor || (einstellungen.faktorHausbesuch ? f : 10);
   const zeilen = (rezept.zeilen || []).filter((z) => preisPosition(preise, z.preisId)).map((z) => {
     const p = preisPosition(preise, z.preisId);
     const einzelpreis = malFaktor(gkvBasis(preise, z.preisId), f);
@@ -81,14 +91,14 @@ export function rezeptKalkulation(rezept, einstellungen) {
   if (rezept.hausbesuch && rezept.hausbesuch !== "kein") {
     const p = preisPosition(preise, rezept.hausbesuch);
     if (p) {
-      const einzelpreis = einstellungen.faktorHausbesuch ? malFaktor(p.gkv, f) : p.gkv;
+      const einzelpreis = malFaktor(p.gkv, hbF);
       const menge = Number(rezept.termine) || 0;
       hb = { preisId: p.id, pos: p.pos, name: p.name, einzelpreis, menge, betrag: einzelpreis * menge };
     }
   }
   const proTermin = zeilen.reduce((s, z) => s + z.einzelpreis * z.einheiten, 0) + (hb ? hb.einzelpreis : 0);
   const gesamt = zeilen.reduce((s, z) => s + z.betrag, 0) + (hb ? hb.betrag : 0);
-  return { faktor: f, faktorHausbesuch: !!einstellungen.faktorHausbesuch, zeilen, hb, proTermin, gesamt };
+  return { faktor: f, hbFaktor: hbF, faktorHausbesuch: hbF === f, zeilen, hb, proTermin, gesamt };
 }
 
 // Fingerabdruck der preisrelevanten Rezeptangaben. Ändert er sich nach der
@@ -97,6 +107,7 @@ export function preisFingerabdruck(rezept) {
   return JSON.stringify({
     f: rezept.faktor || 10,
     hb: rezept.hausbesuch || "kein",
+    ...(rezept.hbFaktor ? { hf: rezept.hbFaktor } : {}),
     t: Number(rezept.termine) || 0,
     z: (rezept.zeilen || []).map((z) => [z.preisId, Number(z.einheiten) || 0, Number(z.anzahl) || 0]),
   });

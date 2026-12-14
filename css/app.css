@@ -160,3 +160,8 @@ nav.unten a span{ font-size:11px; white-space:nowrap; }
 
 /* ---- seit 1.3.0 ---- */
 .adress-vorschau{ margin-top:14px; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:10px; padding:10px 12px; font-size:14px; line-height:1.45; }
+
+/* ---- seit 1.4.0 ---- */
+.hb-tipp{ align-self:flex-end; padding-bottom:8px; }
+.summe-karte{ margin-top:12px; border-color:#93c5fd; }
+.summe-karte .kalk-zahl strong{ white-space:nowrap; margin-left:10px; }

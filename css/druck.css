@@ -9,6 +9,7 @@
 .bk-kontakt{ font-size:0.9em; color:#333; }
 .anschrift-reihe{ display:flex; justify-content:space-between; align-items:flex-start; margin-top:6mm; }
 .anschrift{ width:85mm; min-height:30mm; font-size:1.05em; line-height:1.35; }
+.versand-hinweis{ font-size:0.79em; color:#444; margin-top:1.5mm; }
 .absender{ font-size:0.74em; color:#444; border-bottom:.3pt solid #666; padding-bottom:.6mm; margin-bottom:2mm; display:inline-block; }
 table.info{ border-collapse:collapse; font-size:0.95em; margin-top:4mm; }
 table.info td{ padding:.4mm 0 .4mm 4mm; }

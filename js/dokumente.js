@@ -1,7 +1,7 @@
 // Mobile Physio Privat – Kostenvoranschlag und Rechnung als A4-Blatt (HTML).
 // Gedruckt wird über window.print() mit css/druck.css („Als PDF speichern“).
 
-import { euro, faktorText } from "./preise.js";
+import { euro, faktorText, hbFaktorHinweis } from "./preise.js";
 
 export function esc(v) {
   return String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -37,24 +37,31 @@ function patientBriefanrede(p) {
 // Empfänger des Briefs. p.re.art (seit 1.3.0):
 //   "post"       = Rechnung auf den Patienten, Zustellung an Betreuer/Angehörige (c/o)
 //   "empfaenger" = anderer Rechnungsempfänger (Standard für ältere Daten)
+// p.re.versand (seit 1.4.0): "post" (Standard) oder "email" – dann keine Postanschrift nötig.
 export function empfaengerVon(p) {
   const name = [p.anrede, p.vorname, p.nachname].filter(Boolean).join(" ");
+  const patientZeilen = [name, p.einrichtung, p.strasse, p.plzOrt].filter(Boolean);
   if (p.re && p.re.aktiv && p.re.name) {
+    const perMail = p.re.versand === "email";
+    const mailHinweis = perMail ? `Zustellung per E-Mail an ${p.re.name}${p.re.zusatz ? " (" + p.re.zusatz + ")" : ""}${p.re.email ? ", " + p.re.email : ""}` : "";
     if (p.re.art === "post") {
       return {
-        zeilen: [name, `c/o ${p.re.name}`, p.re.zusatz, p.re.strasse, p.re.plzOrt].filter(Boolean),
+        // per E-Mail: Anschrift des Patienten, Hinweis auf den Versand
+        zeilen: perMail ? patientZeilen : [name, `c/o ${p.re.name}`, p.re.zusatz, p.re.strasse, p.re.plzOrt].filter(Boolean),
         briefanrede: (p.re.briefanrede || "").trim() || patientBriefanrede(p),
         name: p.re.name, // unterschreibt in der Regel den Kostenvoranschlag
+        hinweis: mailHinweis, email: perMail ? p.re.email || "" : "",
       };
     }
     return {
-      zeilen: [p.re.name, p.re.zusatz, p.re.strasse, p.re.plzOrt].filter(Boolean),
+      zeilen: perMail ? [p.re.name, p.re.zusatz, p.re.email ? `per E-Mail: ${p.re.email}` : ""].filter(Boolean) : [p.re.name, p.re.zusatz, p.re.strasse, p.re.plzOrt].filter(Boolean),
       briefanrede: (p.re.briefanrede || "").trim() || "Guten Tag",
       name: p.re.name,
+      hinweis: "", email: perMail ? p.re.email || "" : "",
     };
   }
   return {
-    zeilen: [name, p.strasse, p.plzOrt].filter(Boolean),
+    zeilen: patientZeilen,
     briefanrede: patientBriefanrede(p),
     name: patientName(p),
   };
@@ -91,6 +98,7 @@ function anschrift(e, empf, infoZeilen) {
       <div class="anschrift">
         <div class="absender">${esc(absenderZeile(e))}</div>
         ${empf.zeilen.map((z) => `<div>${esc(z)}</div>`).join("")}
+        ${empf.hinweis ? `<div class="versand-hinweis">${esc(empf.hinweis)}</div>` : ""}
       </div>
       <table class="info">
         ${infoZeilen.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}
@@ -137,7 +145,7 @@ export function kvMomentaufnahme({ e, patient, rezept, kalk, datum }) {
     e: { praxis: e.praxis, name: e.name, zusatz: e.zusatz, strasse: e.strasse, plzOrt: e.plzOrt, telefon: e.telefon, email: e.email,
       steuernummer: e.steuernummer, iban: e.iban, bic: e.bic, bank: e.bank, kontoinhaber: e.kontoinhaber },
     patient: { anrede: patient.anrede, vorname: patient.vorname, nachname: patient.nachname, geburtsdatum: patient.geburtsdatum,
-      strasse: patient.strasse, plzOrt: patient.plzOrt, re: kopie(patient.re || {}) },
+      einrichtung: patient.einrichtung || "", strasse: patient.strasse, plzOrt: patient.plzOrt, re: kopie(patient.re || {}) },
     rezept: { arzt: rezept.arzt, arztOrt: rezept.arztOrt, ausstellung: rezept.ausstellung, diagnose: rezept.diagnose,
       termine: rezept.termine, frequenz: rezept.frequenz },
     kalk: kopie(kalk),
@@ -154,7 +162,7 @@ export function kostenvoranschlagHtml({ e, patient, rezept, kalk, kv, datum, ers
     arzt: rezept.arzt, arztOrt: rezept.arztOrt, ausstellung: rezept.ausstellung, diagnose: rezept.diagnose,
     verordnet: verordnetText(kalk), termine: rezept.termine, frequenz: rezept.frequenz,
   };
-  const hbHinweis = kalk.hb ? (kalk.faktorHausbesuch ? " (auch für den Hausbesuch)" : " (Hausbesuch zum GKV-Satz)") : "";
+  const hbHinweis = kalk.hb ? ` (${hbFaktorHinweis(kalk)})` : "";
   const unterschrift = kv && kv.bild
     ? `<img class="sig" src="${kv.bild}" alt="Unterschrift">`
     : `<div class="sig-leer"></div>`;
@@ -193,7 +201,7 @@ export function rechnungHtml(r) {
   const d = r.doc;
   const e = d.absender;
   const tage = d.tage.map(datumDe).join(", ");
-  const hbHinweis = d.hatHausbesuch ? (d.faktorHausbesuch ? ", auch für den Hausbesuch" : ", Hausbesuch zum GKV-Satz") : "";
+  const hbHinweis = d.hatHausbesuch ? `, ${hbFaktorHinweis(d)}` : "";
   return `
   <div class="blatt">
     ${briefkopf(e)}

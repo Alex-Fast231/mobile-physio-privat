@@ -32,13 +32,19 @@ export function ortSchluessel(strasse, plzOrt) {
   return normal(strasse) + "|" + normal(plzOrt);
 }
 
+// Schlüssel für den Ort eines Patienten: Straße + PLZ Ort; ohne Straße die Einrichtung
+export function patientOrtSchluessel(p) {
+  return ortSchluessel(p.strasse || p.einrichtung, p.plzOrt);
+}
+
 // Legt für jede Patientenadresse einen Ort an (gleiche Adresse = ein Ort). Gibt true zurück, wenn etwas neu ist.
 export function orteAbgleichen(d, uid) {
   let neu = false;
   for (const p of d.patienten) {
-    const k = ortSchluessel(p.strasse, p.plzOrt);
+    const k = patientOrtSchluessel(p);
     if (!k || d.orte.some((o) => o.schluessel === k)) continue;
-    d.orte.push({ id: uid(), typ: "patient", schluessel: k, name: (p.strasse || p.plzOrt || "").trim(), strasse: (p.strasse || "").trim(), plzOrt: (p.plzOrt || "").trim(), ausgeblendet: false, erstellt: Date.now() });
+    // Kurzname: Einrichtung (z. B. „Heim Müller“), sonst Straße
+    d.orte.push({ id: uid(), typ: "patient", schluessel: k, name: (p.einrichtung || p.strasse || p.plzOrt || "").trim(), strasse: (p.strasse || "").trim(), plzOrt: (p.plzOrt || "").trim(), ausgeblendet: false, erstellt: Date.now() });
     neu = true;
   }
   return neu;
@@ -56,7 +62,7 @@ export function ortVon(d, id) {
 }
 
 export function ortFuerPatient(d, p) {
-  const k = ortSchluessel(p.strasse, p.plzOrt);
+  const k = patientOrtSchluessel(p);
   return k ? d.orte.find((o) => o.schluessel === k) || null : null;
 }
 
