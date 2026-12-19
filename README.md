@@ -5,7 +5,7 @@ Web-App für die mobile Privatpraxis: Patient → Rezept → Kostenvoranschlag (
 - Reines HTML/CSS/JavaScript, keine Bibliotheken, kein Server.
 - Daten nur auf dem Gerät (IndexedDB), verschlüsselt mit PIN (PBKDF2-SHA256, 600.000 Runden + AES-GCM 256).
 - Sperre nach 10 Minuten im Hintergrund, nach 5 Fehlversuchen Wartezeit.
-- Läuft nach dem ersten Öffnen komplett offline (Service Worker, Cache `mpp-v7`). Neue Version: Hinweis „neu laden“.
+- Läuft nach dem ersten Öffnen komplett offline (Service Worker, Cache `mpp-v8`). Neue Version: Hinweis „neu laden“.
 - Backup als verschlüsselte Datei (`.mpp`), lässt sich nur mit der PIN öffnen, die beim Speichern galt.
 - Preise: GKV-Preisliste Physiotherapie ab 01.01.2026, in den Einstellungen änderbar.
 

@@ -4,8 +4,8 @@
 // wenn in der App "neu laden" getippt wird. Keine Patientendaten im Cache.
 //
 // WICHTIG bei jeder neuen Version: VERSION und CACHE hochzählen, neue Dateien in DATEIEN.
-const VERSION = "1.6.0";
-const CACHE = "mpp-v7";
+const VERSION = "1.7.0";
+const CACHE = "mpp-v8";
 const DATEIEN = [
   "./", "index.html", "manifest.webmanifest",
   "css/app.css", "css/druck.css",

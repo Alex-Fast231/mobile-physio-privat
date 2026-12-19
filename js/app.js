@@ -10,7 +10,7 @@ import { KATEGORIEN, MONATE, naechsteBelegNr, jahresdaten, jahresCsv, jahresHtml
 import { ZUHAUSE, STANDARD_ANLASS, kmText, km10AusText, betragFuer, orteAbgleichen, zuhauseOrt, ortVon, zielText, streckeSchluessel, gemerkt,
   haeufigkeit, vorschlagFuer, kuerzelAm, fehlendeTage, routeKurz, jahresFahrten, fahrtenCsv, fahrtenHtml } from "./fahrten.js";
 
-const VERSION = "1.6.0";
+const VERSION = "1.7.0";
 const SPERRE_MS = 10 * 60 * 1000;
 const BACKUP_TAGE = 14;
 const ZWECK_TRESOR = "mpp-tresor";
@@ -1132,6 +1132,8 @@ function viewRechnungen() {
       <div class="kachel"><span>Offen</span><strong>${euro(offen.reduce((s, x) => s + x.betrag, 0))}</strong><small>${offen.length} Rechnung${offen.length === 1 ? "" : "en"}${ueber.length ? `, davon ${ueber.length} überfällig` : ""}</small></div>
       <div class="kachel"><span>Umsatz ${jahr}</span><strong>${euro(umsatz)}</strong><small>bezahlt ${euro(bezahltJahr)}</small></div>
     </div>
+    <button type="button" id="prognoseBtn" class="secondary">Voraussichtliche Summe aller Rezepte</button>
+    <div id="prognose"></div>
     <div class="filter">
       <select id="filter" aria-label="Filter"><option value="alle">Alle</option><option value="offen">Offen</option><option value="ueber">Überfällig</option><option value="bezahlt">Bezahlt</option><option value="storniert">Storniert</option></select>
     </div>
@@ -1143,6 +1145,7 @@ function viewRechnungen() {
     q("#rListe").innerHTML = liste.length ? liste.map(rechnungEintrag).join("") : `<p class="muted">Keine Rechnungen.</p>`;
   };
   q("#filter").onchange = zeichne;
+  q("#prognoseBtn").onclick = () => { q("#prognose").innerHTML = prognoseHtml(daten.rezepte, ""); };
   zeichne();
 }
 
@@ -1456,6 +1459,36 @@ function belegeUmschalter(aktiv) {
   </div>`;
 }
 
+// Voraussichtlicher Umsatz aus eingetippten Rezepten: mit gültigem KV dessen eingefrorene Preise,
+// sonst die aktuellen Preise des Rezepts. Abgeschlossene Rezepte zählen nur mit dem, was abgerechnet ist.
+function prognose(rezepte) {
+  const erg = { anzahl: 0, mitKv: 0, ohneKv: 0, geplant: 0, abgerechnet: 0, bezahlt: 0, erwartet: 0 };
+  for (const r of rezepte) {
+    const kalk = kalkFuer(r);
+    const rn = daten.rechnungen.filter((y) => y.rezeptId === r.id && y.status !== "storniert");
+    const ab = rn.reduce((s, y) => s + y.betrag, 0);
+    const bz = rn.filter((y) => y.status === "bezahlt").reduce((s, y) => s + y.betrag, 0);
+    erg.anzahl++; if (kvGueltig(r)) erg.mitKv++; else erg.ohneKv++;
+    erg.geplant += r.abgeschlossen ? ab : kalk.gesamt;
+    erg.erwartet += r.abgeschlossen ? ab : Math.max(kalk.gesamt, ab);
+    erg.abgerechnet += ab; erg.bezahlt += bz;
+  }
+  return erg;
+}
+
+function prognoseHtml(rezepte, filterText) {
+  const x = prognose(rezepte);
+  return `<div class="card summe-karte">
+    <h2>Voraussichtliche Summe</h2>
+    <p class="muted">${x.anzahl} Rezept${x.anzahl === 1 ? "" : "e"} (${x.mitKv} mit, ${x.ohneKv} ohne Kostenvoranschlag)${filterText ? " · " + esc(filterText) : ""}</p>
+    <div class="kalk-zahl"><span>Summe aller Rezepte</span><strong>${euro(x.erwartet)}</strong></div>
+    <div class="kalk-zahl"><span>davon schon in Rechnung gestellt</span><strong>${euro(x.abgerechnet)}</strong></div>
+    <div class="kalk-zahl"><span>davon schon bezahlt</span><strong>${euro(x.bezahlt)}</strong></div>
+    <div class="kalk-zahl gross"><span>kommt voraussichtlich noch herein</span><strong>${euro(x.erwartet - x.bezahlt)}</strong></div>
+    <p class="muted klein">Annahme: Jedes Rezept wird voll erbracht und bezahlt. Mit Kostenvoranschlag zählen dessen Preise, ohne die aktuellen Preise des Rezepts. Bei abgeschlossenen Rezepten zählt nur, was abgerechnet ist.</p>
+  </div>`;
+}
+
 function viewKvs() {
   const alle = alleKvs();
   const jahre = [...new Set(alle.map((x) => (x.kv.datum || "").slice(0, 4)).filter(Boolean))].sort().reverse();
@@ -1482,35 +1515,18 @@ function viewKvs() {
         <span>Gesamtsumme <strong>${euro(x.kv.doc.kalk.gesamt)}</strong> · Faktor ${faktorText(x.kv.doc.kalk.faktor)}</span>
       </a>`;
     }).join("") : `<p class="muted">${alle.length ? "Keine Treffer." : "Noch kein Kostenvoranschlag unterschrieben."}</p>`;
-    if (q("#kvSumme").innerHTML) summeZeigen(liste);
+    if (q("#kvSumme").innerHTML) summeZeigen();
   };
-  // Voraussichtliche Summe: Was kommt herein, wenn alle gültigen Kostenvoranschläge abgerechnet und bezahlt sind?
-  const summeZeigen = (liste) => {
-    const gueltig = liste.filter((x) => !x.ersetzt);
-    let kv = 0, erwartet = 0, abgerechnet = 0, bezahlt = 0;
-    for (const x of gueltig) {
-      const rn = daten.rechnungen.filter((y) => y.rezeptId === x.r.id && y.status !== "storniert");
-      const ab = rn.reduce((s2, y) => s2 + y.betrag, 0);
-      const bz = rn.filter((y) => y.status === "bezahlt").reduce((s2, y) => s2 + y.betrag, 0);
-      kv += x.kv.doc.kalk.gesamt;
-      // abgeschlossenes Rezept: es kommt nur noch, was abgerechnet ist
-      erwartet += x.r.abgeschlossen ? ab : Math.max(x.kv.doc.kalk.gesamt, ab);
-      abgerechnet += ab; bezahlt += bz;
-    }
-    q("#kvSumme").innerHTML = `<div class="card summe-karte">
-      <h2>Voraussichtliche Summe</h2>
-      <p class="muted">${gueltig.length} gültige Kostenvoranschläge${q("#kvJahr").value ? " aus " + esc(q("#kvJahr").value) : ""}${q("#kvSuche").value.trim() ? " (Suche aktiv)" : ""}. Ersetzte zählen nicht.</p>
-      <div class="kalk-zahl"><span>Summe der Kostenvoranschläge</span><strong>${euro(kv)}</strong></div>
-      <div class="kalk-zahl"><span>davon schon in Rechnung gestellt</span><strong>${euro(abgerechnet)}</strong></div>
-      <div class="kalk-zahl"><span>davon schon bezahlt</span><strong>${euro(bezahlt)}</strong></div>
-      <div class="kalk-zahl gross"><span>kommt voraussichtlich noch herein</span><strong>${euro(erwartet - bezahlt)}</strong></div>
-      <p class="muted klein">Annahme: Jeder Kostenvoranschlag wird voll erbracht und bezahlt. Bei abgeschlossenen Rezepten zählt nur, was abgerechnet ist.</p>
-    </div>`;
-  };
-  q("#kvSummeBtn").onclick = () => {
+  // Voraussichtliche Summe (seit 1.7.0 über alle Rezepte, mit und ohne Kostenvoranschlag)
+  const summeZeigen = () => {
     const j = q("#kvJahr").value, s2 = q("#kvSuche").value.trim().toLowerCase();
-    summeZeigen(alle.filter((x) => (!j || (x.kv.datum || "").startsWith(j)) && (!s2 || [x.kv.doc.patient.vorname, x.kv.doc.patient.nachname].join(" ").toLowerCase().includes(s2))));
+    const rz = daten.rezepte.filter((r) => {
+      const p = patient(r.patientId) || {};
+      return (!j || (r.ausstellung || "").startsWith(j)) && (!s2 || [p.vorname, p.nachname].join(" ").toLowerCase().includes(s2));
+    });
+    q("#kvSumme").innerHTML = prognoseHtml(rz, [j ? "Rezepte aus " + j : "", s2 ? "Suche aktiv" : ""].filter(Boolean).join(", "));
   };
+  q("#kvSummeBtn").onclick = summeZeigen;
   q("#kvJahr").onchange = zeichne;
   q("#kvSuche").oninput = zeichne;
   zeichne();
