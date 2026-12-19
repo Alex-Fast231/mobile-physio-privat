@@ -10,7 +10,7 @@ import { KATEGORIEN, MONATE, naechsteBelegNr, jahresdaten, jahresCsv, jahresHtml
 import { ZUHAUSE, STANDARD_ANLASS, kmText, km10AusText, betragFuer, orteAbgleichen, zuhauseOrt, ortVon, zielText, streckeSchluessel, gemerkt,
   haeufigkeit, vorschlagFuer, kuerzelAm, fehlendeTage, routeKurz, jahresFahrten, fahrtenCsv, fahrtenHtml } from "./fahrten.js";
 
-const VERSION = "1.5.0";
+const VERSION = "1.6.0";
 const SPERRE_MS = 10 * 60 * 1000;
 const BACKUP_TAGE = 14;
 const ZWECK_TRESOR = "mpp-tresor";
@@ -596,7 +596,7 @@ function viewPatient(id) {
 
 function rezeptKarte(r) {
   const anz = behandlungenVon(r.id).length;
-  const kv = kvGueltig(r) ? `<span class="pill-green">KV unterschrieben</span>` : r.kv && r.kv.bild ? `<span class="pill-red">KV neu unterschreiben</span>` : `<span class="pill-orange">KV offen</span>`;
+  const kv = kvGueltig(r) ? `<span class="pill-green">KV unterschrieben</span>` : r.kv && r.kv.bild ? `<span class="pill-red">KV neu unterschreiben</span>` : `<span class="pill-gray">ohne KV</span>`;
   const kalk = kalkFuer(r);
   return `<a class="listeneintrag" href="#/rezept/${r.id}">
     <strong>Rezept vom ${esc(datumDe(r.ausstellung))}${r.abgeschlossen ? " (abgeschlossen)" : ""}</strong>
@@ -771,7 +771,7 @@ function viewRezept(id) {
   let kvStatus;
   if (gueltig) kvStatus = `<p><span class="pill-green">unterschrieben</span> am ${esc(datumDe(r.kv.datum))} von ${esc(r.kv.name)}. Preise sind eingefroren.</p>`;
   else if (r.kv && r.kv.bild) kvStatus = `<div class="hinweis rot">⚠ Das Rezept wurde nach der Unterschrift geändert. Der Kostenvoranschlag muss neu unterschrieben werden.</div>`;
-  else kvStatus = `<p><span class="pill-orange">noch nicht unterschrieben</span></p>`;
+  else kvStatus = `<p><span class="pill-gray">kein Kostenvoranschlag</span></p><p class="muted klein">Freiwillig. Abrechnen geht auch ohne, dann mit den aktuellen Preisen des Rezepts.</p>`;
   const mehr = bh.length > (r.termine || 0);
   layout("Rezept", `
     <p class="muted"><a href="#/patient/${p.id}">${esc(patientMitAnrede(p))}</a>${p.geburtsdatum ? ", geb. " + esc(datumDe(p.geburtsdatum)) : ""}</p>
@@ -982,12 +982,12 @@ function viewRechnungErstellen(id) {
   const r = rezept(id);
   if (!r) return geh("#/");
   const p = patient(r.patientId);
-  if (!kvGueltig(r)) {
-    return layout("Rechnung", `<div class="card"><h1>Rechnung erstellen</h1>
-      <div class="hinweis rot">${r.kv && r.kv.bild ? "Das Rezept wurde nach der Unterschrift geändert. Bitte den Kostenvoranschlag zuerst neu unterschreiben lassen." : "Für dieses Rezept gibt es noch keinen unterschriebenen Kostenvoranschlag. Bitte zuerst unterschreiben lassen."}</div>
-      <a class="btn" href="#/rezept/${id}/unterschrift">Zur Unterschrift</a></div>`, { zurueck: `#/rezept/${id}` });
-  }
-  const kalk = r.kv.eingefroren;
+  // Seit 1.6.0: Abrechnung auch ohne Kostenvoranschlag. Dann gelten die aktuellen Preise des Rezepts.
+  const mitKv = kvGueltig(r);
+  const kalk = mitKv ? r.kv.eingefroren : rezeptKalkulation(r, E());
+  const preisHerkunft = mitKv ? `Preise laut Kostenvoranschlag vom ${esc(datumDe(r.kv.datum))}`
+    : r.kv && r.kv.bild ? "Kostenvoranschlag nach Rezeptänderung ungültig, berechnet werden die aktuellen Preise des Rezepts"
+    : "ohne Kostenvoranschlag, berechnet werden die aktuellen Preise des Rezepts";
   const zeilen = behandlungenVon(id).filter((b) => !b.rechnungId).map((b) => ({ ...b, haken: true, neu: false }));
   const standardErbracht = () => {
     const letzte = behandlungenVon(id).slice(-1)[0];
@@ -1003,7 +1003,7 @@ function viewRechnungErstellen(id) {
     </div>
     <div class="card">
       ${feld("rDatum", "Rechnungsdatum", heuteIso(), "date")}
-      <p class="muted">Rechnungsnummer: <strong>${esc(rechnungNr(E().rnNaechste))}</strong> · Zahlungsziel ${esc(E().zahlungsziel)} Tage · Faktor ${faktorText(kalk.faktor)} (laut Kostenvoranschlag vom ${esc(datumDe(r.kv.datum))})</p>
+      <p class="muted">Rechnungsnummer: <strong>${esc(rechnungNr(E().rnNaechste))}</strong> · Zahlungsziel ${esc(E().zahlungsziel)} Tage · Faktor ${faktorText(kalk.faktor)} (${preisHerkunft})</p>
       <div id="rVorschau"></div>
       <button type="button" id="rErstellen">Rechnung erstellen</button>
       <div id="msg"></div>
@@ -1097,7 +1097,7 @@ function viewRechnungErstellen(id) {
         empfaenger: empfaengerVon(p),
         patient: { name: patientName(p), mitAnrede: patientMitAnrede(p), geburtsdatum: p.geburtsdatum },
         verordnung: { arzt: r.arzt, arztOrt: r.arztOrt, ausstellung: r.ausstellung, diagnose: r.diagnose, verordnet: verordnetText(kalk), termine: r.termine, frequenz: r.frequenz },
-        kvDatum: r.kv.datum, faktor: kalk.faktor, hbFaktor: kalk.hbFaktor, faktorHausbesuch: kalk.faktorHausbesuch, hatHausbesuch: !!kalk.hb && pos.zeilen.some((z) => z.hb || (z.pos && z.pos === kalk.hb.pos)), textStand: 2,
+        kvDatum: mitKv ? r.kv.datum : null, faktor: kalk.faktor, hbFaktor: kalk.hbFaktor, faktorHausbesuch: kalk.faktorHausbesuch, hatHausbesuch: !!kalk.hb && pos.zeilen.some((z) => z.hb || (z.pos && z.pos === kalk.hb.pos)), textStand: 3,
         mit15: kalk.zeilen.some((z) => (z.preisId === "kg" || /^mld_/.test(z.preisId || "")) && pos.zeilen.some((y) => y.name === z.name)),
         tage, zeilen: pos.zeilen, summe: pos.summe, zahlungsziel: e.zahlungsziel,
       },

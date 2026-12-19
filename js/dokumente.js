@@ -220,7 +220,7 @@ export function rechnungHtml(r) {
     ${r.status === "storniert" ? `<div class="storno">STORNIERT am ${esc(datumDe(r.storniertAm))}</div>` : ""}
     <h1>Rechnung über physiotherapeutische Leistungen</h1>
     <p>${esc(d.empfaenger.briefanrede)},</p>
-    <p>für die Behandlung von ${esc(d.patient.mitAnrede)} berechne ich entsprechend dem am ${esc(datumDe(d.kvDatum))} unterschriebenen Kostenvoranschlag folgende Leistungen:</p>
+    <p>für die Behandlung von ${esc(d.patient.mitAnrede)} berechne ich ${(d.textStand || 1) < 3 && d.kvDatum ? `entsprechend dem am ${esc(datumDe(d.kvDatum))} unterschriebenen Kostenvoranschlag ` : ""}folgende Leistungen:</p>
     ${verordnungBlock(d.verordnung)}
     <table class="verordnung">
       <tr><td>Behandlungstage</td><td>${esc(tage)} (${d.tage.length})</td></tr>
