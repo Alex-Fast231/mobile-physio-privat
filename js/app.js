@@ -10,7 +10,7 @@ import { KATEGORIEN, MONATE, naechsteBelegNr, jahresdaten, jahresCsv, jahresHtml
 import { ZUHAUSE, STANDARD_ANLASS, kmText, km10AusText, betragFuer, orteAbgleichen, zuhauseOrt, ortVon, zielText, streckeSchluessel, gemerkt,
   haeufigkeit, vorschlagFuer, kuerzelAm, fehlendeTage, routeKurz, jahresFahrten, fahrtenCsv, fahrtenHtml } from "./fahrten.js";
 
-const VERSION = "1.7.0";
+const VERSION = "1.8.0";
 const SPERRE_MS = 10 * 60 * 1000;
 const BACKUP_TAGE = 14;
 const ZWECK_TRESOR = "mpp-tresor";
@@ -43,9 +43,12 @@ function standardDaten() {
       belegZaehler: {},    // je Jahr letzte vergebene Belegnummer
       // Fahrten (seit 1.2.0): leere Zuhause-Adresse = Briefkopf-Adresse
       fahrtZuhauseStrasse: "", fahrtZuhausePlzOrt: "", kennzeichen: "", kuerzelZeigen: false, fahrtIgnoriert: [],
+      // Netto-Rechner (seit 1.8.0): Steuersatz in Prozent, Umsatz pro Jahr für die Kostenverteilung (null = automatisch)
+      nettoSteuer: 46, nettoUmsatz: null, nettoMitFix: true, nettoMitLaufend: true,
     },
     patienten: [], rezepte: [], behandlungen: [], rechnungen: [], ausgaben: [],
     orte: [], strecken: {}, fahrten: [],
+    fixkosten: [], // seit 1.8.0: { id, bezeichnung, betrag (Cent), rhythmus: monat|quartal|halbjahr|jahr, aktiv, notiz }
   };
 }
 
@@ -57,7 +60,7 @@ function datenErgaenzen(d) {
   // Reihenfolge wie in der Standardliste (neue Positionen nicht ans Ende), entfernte zuletzt
   const rang = (x) => { const i = STANDARD_PREISE.findIndex((p) => p.id === x.id); return i < 0 ? 999 : i; };
   d.einstellungen.preise.sort((a, b) => rang(a) - rang(b));
-  for (const k of ["patienten", "rezepte", "behandlungen", "rechnungen", "ausgaben", "orte", "fahrten"]) if (!Array.isArray(d[k])) d[k] = [];
+  for (const k of ["patienten", "rezepte", "behandlungen", "rechnungen", "ausgaben", "orte", "fahrten", "fixkosten"]) if (!Array.isArray(d[k])) d[k] = [];
   if (!d.strecken || typeof d.strecken !== "object" || Array.isArray(d.strecken)) d.strecken = {};
   if (!Array.isArray(d.einstellungen.fahrtIgnoriert)) d.einstellungen.fahrtIgnoriert = [];
   // Seit 1.3.0: Art des abweichenden Empfängers (ältere Daten = anderer Rechnungsempfänger)
@@ -92,6 +95,7 @@ function datenErgaenzen(d) {
   if (orteAbgleichen(d, uid)) d._migriert = true;
   if (!d.einstellungen.belegZaehler || typeof d.einstellungen.belegZaehler !== "object") d.einstellungen.belegZaehler = {};
   if (!(d.einstellungen.kmSatz >= 0)) d.einstellungen.kmSatz = 30;
+  if (!(d.einstellungen.nettoSteuer >= 0 && d.einstellungen.nettoSteuer <= 100)) d.einstellungen.nettoSteuer = 46;
   // Seit 1.1.0: Momentaufnahme jedes unterschriebenen Kostenvoranschlags (kv.doc).
   // Ältere Unterschriften bekommen sie einmalig aus den aktuellen Daten.
   for (const r of d.rezepte) {
@@ -168,7 +172,7 @@ function rechnungStatus(r) {
 function layout(titel, inhalt, { zurueck = null, nav = true } = {}) {
   const route = location.hash || "#/";
   const aktiv = (p) => {
-    const gruppen = { "#/": /^#\/(\?|$|patient|rezept|behandlung)/, "#/rechnungen": /^#\/(rechnung|kv)/, "#/steuer": /^#\/(steuer|ausgabe)/, "#/fahrten": /^#\/fahrt/, "#/einstellungen": /^#\/einstellungen/ };
+    const gruppen = { "#/": /^#\/(\?|$|patient|rezept|behandlung)/, "#/rechnungen": /^#\/(rechnung|kv)/, "#/steuer": /^#\/(steuer|ausgabe|fixkosten|netto)/, "#/fahrten": /^#\/fahrt/, "#/einstellungen": /^#\/einstellungen/ };
     return route === p || gruppen[p].test(route) || (p === "#/" && route === "#") ? "aktiv" : "";
   };
   h(`
@@ -362,6 +366,10 @@ function render() {
     if (a === "kv") return viewDruck("kvid", b);
     if (a === "steuer" && b === "druck") return viewDruck("steuer", params.get("jahr"));
     if (a === "steuer") return viewSteuer();
+    if (a === "fixkosten" && b === "neu") return viewFixkostenForm(null);
+    if (a === "fixkosten" && b) return viewFixkostenForm(b);
+    if (a === "fixkosten") return viewFixkosten();
+    if (a === "netto") return viewNetto(params.get("r"));
     if (a === "ausgabe" && b === "neu") return viewAusgabeForm(null);
     if (a === "ausgabe") return viewAusgabeForm(b);
     if (a === "rezept") return viewRezept(b);
@@ -785,7 +793,10 @@ function viewRezept(id) {
         ${kalk.hb ? `<tr><td>${esc(kalk.hb.name)}</td><td class="r">${kalk.hb.menge} × ${euro(kalk.hb.einzelpreis)}</td></tr>` : ""}
         <tr class="summe"><td>Pro Termin ${euro(kalk.proTermin)}</td><td class="r">Gesamt ${euro(kalk.gesamt)}</td></tr>
       </table>
-      <a class="btn secondary" href="#/rezept/${id}/bearbeiten">Rezept bearbeiten</a>
+      <div class="row">
+        <a class="btn secondary" href="#/rezept/${id}/bearbeiten">Rezept bearbeiten</a>
+        <a class="btn secondary" href="#/netto?r=${id}">Netto</a>
+      </div>
     </div>
     <div class="card">
       <h2>Kostenvoranschlag</h2>
@@ -1558,6 +1569,7 @@ function viewSteuer() {
   const maxMonat = Math.max(1, ...jd.monate.map((m) => Math.max(m.ein, m.aus)));
   const neuesteZuerst = jd.ausgaben.slice().reverse();
   layout("Steuer", `
+    ${steuerUmschalter("steuer")}
     <div class="zeile-oben">
       <h1>Steuer ${esc(jahr)}</h1>
       <select id="jahrWahl" class="jahr-wahl" aria-label="Jahr">${[...jahre].sort().reverse().map((j) => `<option ${j === jahr ? "selected" : ""}>${j}</option>`).join("")}</select>
@@ -1670,6 +1682,168 @@ function viewAusgabeForm(id) {
     meldung("Ausgabe gelöscht.");
     geh(`#/steuer?jahr=${a.datum.slice(0, 4)}`);
   };
+}
+
+// ---------- Fixkosten und Netto-Rechner (seit 1.8.0) ----------
+const RHYTHMEN = [["monat", "monatlich", 12], ["quartal", "vierteljährlich", 4], ["halbjahr", "halbjährlich", 2], ["jahr", "jährlich", 1]];
+const rhythmus = (k) => RHYTHMEN.find((x) => x[0] === k) || RHYTHMEN[0];
+const fixJahresbetrag = (f) => f.betrag * rhythmus(f.rhythmus)[2];
+
+function steuerUmschalter(aktiv) {
+  return `<div class="umschalter">
+    <a href="#/steuer" class="${aktiv === "steuer" ? "aktiv" : ""}">Übersicht</a>
+    <a href="#/fixkosten" class="${aktiv === "fixkosten" ? "aktiv" : ""}">Fixkosten</a>
+    <a href="#/netto" class="${aktiv === "netto" ? "aktiv" : ""}">Netto</a>
+  </div>`;
+}
+
+function viewFixkosten() {
+  const liste = daten.fixkosten.slice().sort((a, b) => (b.aktiv - a.aktiv) || a.bezeichnung.localeCompare(b.bezeichnung, "de"));
+  const jahrSumme = daten.fixkosten.filter((f) => f.aktiv).reduce((s, f) => s + fixJahresbetrag(f), 0);
+  layout("Fixkosten", `
+    ${steuerUmschalter("fixkosten")}
+    <div class="card ergebnis-karte">
+      <div class="kalk-zahl"><span>Fixkosten pro Monat</span><strong>${euro(Math.round(jahrSumme / 12))}</strong></div>
+      <div class="kalk-zahl gross"><span>Fixkosten pro Jahr</span><strong>${euro(jahrSumme)}</strong></div>
+      <p class="muted klein">Feste Kosten wie Versicherungen, Beiträge, Telefon oder Software. Sie fließen in die Netto-Berechnung ein, nicht in die Steuer-Übersicht.</p>
+    </div>
+    <div class="card">
+      <div class="zeile-oben"><h2>Fixkosten</h2><a class="btn klein" href="#/fixkosten/neu">+ Fixkosten</a></div>
+      ${liste.length ? liste.map((f) => `<a class="listeneintrag ${f.aktiv ? "" : "ersetzt"}" href="#/fixkosten/${f.id}">
+        <strong>${esc(f.bezeichnung)} <span class="betrag-rechts">${euro(f.betrag)}</span></strong>
+        <span class="muted">${esc(rhythmus(f.rhythmus)[1])} · ${euro(fixJahresbetrag(f))} im Jahr${f.aktiv ? "" : " · <span class=\"pill-gray\">pausiert</span>"}${f.notiz ? " · " + esc(f.notiz) : ""}</span>
+      </a>`).join("") : `<p class="muted">Noch keine Fixkosten eingetragen.</p>`}
+    </div>
+    <a class="btn" href="#/netto">Netto berechnen</a>
+  `);
+}
+
+function viewFixkostenForm(id) {
+  const vorhanden = id && id !== "neu" ? daten.fixkosten.find((f) => f.id === id) : null;
+  if (id && !vorhanden) return geh("#/fixkosten");
+  const f = vorhanden || { bezeichnung: "", betrag: null, rhythmus: "monat", aktiv: true, notiz: "" };
+  layout(vorhanden ? "Fixkosten bearbeiten" : "Neue Fixkosten", `
+    <form id="fkf" class="card">
+      ${feld("fkBez", "Bezeichnung *", f.bezeichnung, "text", 'placeholder="z. B. Berufshaftpflicht"')}
+      <div class="row">
+        <div>${feld("fkBetrag", "Betrag in € *", f.betrag === null ? "" : centAlsText(f.betrag), "text", 'inputmode="decimal" placeholder="0,00"')}</div>
+        <div><label for="fkRh">Wie oft?</label><select id="fkRh">${RHYTHMEN.map(([k, t]) => `<option value="${k}" ${k === f.rhythmus ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+      </div>
+      <p class="muted klein" id="fkJahr"></p>
+      <label for="fkNotiz">Notiz (optional)</label><textarea id="fkNotiz" rows="2">${esc(f.notiz || "")}</textarea>
+      <label class="check"><input type="checkbox" id="fkAktiv" ${f.aktiv ? "checked" : ""}> zählt mit (abwählen, wenn gekündigt oder pausiert)</label>
+      <button type="submit">Speichern</button>
+      <div id="msg"></div>
+    </form>
+    ${vorhanden ? `<div class="card"><button type="button" id="fkLoeschen" class="danger">Fixkosten löschen</button></div>` : ""}
+  `, { zurueck: "#/fixkosten" });
+  const zeigeJahr = () => {
+    const c = centAusText(q("#fkBetrag").value);
+    q("#fkJahr").textContent = c === null ? "" : `Das sind ${euro(c * rhythmus(q("#fkRh").value)[2])} im Jahr.`;
+  };
+  q("#fkBetrag").oninput = zeigeJahr; q("#fkRh").onchange = zeigeJahr; zeigeJahr();
+  q("#fkf").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const bezeichnung = q("#fkBez").value.trim();
+    const betrag = centAusText(q("#fkBetrag").value);
+    if (!bezeichnung) return fehler("#msg", "Bitte eine Bezeichnung eintragen.");
+    if (betrag === null) return fehler("#msg", "Bitte einen gültigen Betrag eintragen, z. B. 25,90.");
+    const neu = { bezeichnung, betrag, rhythmus: q("#fkRh").value, aktiv: q("#fkAktiv").checked, notiz: q("#fkNotiz").value.trim() };
+    if (vorhanden) Object.assign(vorhanden, neu);
+    else daten.fixkosten.push({ ...neu, id: uid(), erstellt: Date.now() });
+    await speichern();
+    meldung("Fixkosten gespeichert.");
+    geh("#/fixkosten");
+  };
+  const lb = q("#fkLoeschen");
+  if (lb) lb.onclick = async () => {
+    if (!confirm(`„${f.bezeichnung}“ wirklich löschen?`)) return;
+    daten.fixkosten = daten.fixkosten.filter((x) => x.id !== id);
+    await speichern();
+    meldung("Fixkosten gelöscht.");
+    geh("#/fixkosten");
+  };
+}
+
+// Umsatz des laufenden Jahres für die Kostenverteilung (automatisch):
+// Rechnungen dieses Jahres (nicht storniert) + was aus offenen Rezepten noch abgerechnet wird.
+function umsatzAutomatisch(jahr) {
+  const rechnungen = daten.rechnungen.filter((x) => x.status !== "storniert" && (x.datum || "").startsWith(jahr)).reduce((s, x) => s + x.betrag, 0);
+  let offen = 0;
+  for (const r of daten.rezepte) {
+    if (r.abgeschlossen) continue;
+    const ab = daten.rechnungen.filter((y) => y.rezeptId === r.id && y.status !== "storniert").reduce((s, y) => s + y.betrag, 0);
+    offen += Math.max(0, kalkFuer(r).gesamt - ab);
+  }
+  return { rechnungen, offen, summe: rechnungen + offen };
+}
+
+// Netto-Rechnung: Kosten werden anteilig nach Umsatz verteilt, danach Steuern auf den Rest.
+function nettoRechnen({ betrag, mitFix, mitLaufend, steuer, umsatz, fixJahr, laufend }) {
+  const kosten = (mitFix ? fixJahr : 0) + (mitLaufend ? laufend : 0);
+  const basis = Math.max(umsatz, betrag, 1);
+  const quote = Math.min(1, kosten / basis);
+  const kostenAnteil = Math.round(betrag * quote);
+  const gewinn = betrag - kostenAnteil;
+  const steuern = Math.round(Math.max(0, gewinn) * steuer / 100);
+  return { kosten, basis, quote, kostenAnteil, gewinn, steuern, netto: gewinn - steuern };
+}
+
+function viewNetto(rezeptId) {
+  const r = rezeptId ? rezept(rezeptId) : null;
+  const e = E();
+  const jahr = String(new Date().getFullYear());
+  const auto = umsatzAutomatisch(jahr);
+  const fixJahr = daten.fixkosten.filter((f) => f.aktiv).reduce((s, f) => s + fixJahresbetrag(f), 0);
+  const laufend = jahresdaten(daten, jahr).summeAus;
+  const p = r ? patient(r.patientId) : null;
+  const vorbelegt = r ? kalkFuer(r).gesamt : prognose(daten.rezepte.filter((x) => !x.abgeschlossen)).erwartet - prognose(daten.rezepte.filter((x) => !x.abgeschlossen)).bezahlt;
+  layout("Netto", `
+    ${r ? "" : steuerUmschalter("netto")}
+    <div class="card">
+      <h1>Was bleibt netto?</h1>
+      ${r ? `<p class="muted">${esc(patientMitAnrede(p))} · Rezept vom ${esc(datumDe(r.ausstellung))}</p>` : ""}
+      ${feld("nBetrag", r ? "Betrag des Rezepts in €" : "Betrag in € (vorbelegt: was aus offenen Rezepten noch hereinkommt)", centAlsText(Math.max(0, vorbelegt)), "text", 'inputmode="decimal"')}
+      <label class="check"><input type="checkbox" id="nFix" ${e.nettoMitFix ? "checked" : ""}> Fixkosten abziehen (${euro(fixJahr)} im Jahr)</label>
+      <label class="check"><input type="checkbox" id="nLaufend" ${e.nettoMitLaufend ? "checked" : ""}> laufende Kosten abziehen (Ausgaben und Fahrten ${esc(jahr)} bisher: ${euro(laufend)})</label>
+      <div class="row">
+        <div>${feld("nSteuer", "Steuern in %", String(e.nettoSteuer).replace(".", ","), "text", 'inputmode="decimal"')}</div>
+        <div>${feld("nUmsatz", "Umsatz im Jahr in €", e.nettoUmsatz === null || e.nettoUmsatz === undefined ? "" : centAlsText(e.nettoUmsatz), "text", `inputmode="decimal" placeholder="automatisch ${esc(centAlsText(auto.summe))}"`)}</div>
+      </div>
+      <p class="muted klein">Umsatz leer lassen = automatisch: Rechnungen ${esc(jahr)} (${euro(auto.rechnungen)}) plus was aus offenen Rezepten noch abgerechnet wird (${euro(auto.offen)}).</p>
+    </div>
+    <div class="card summe-karte" id="nErgebnis"></div>
+    <div id="msg"></div>
+  `, { zurueck: r ? `#/rezept/${r.id}` : null });
+  const zahl = (t) => { const v = parseFloat(String(t).replace(",", ".")); return Number.isFinite(v) ? v : null; };
+  const rechne = async (speichernJa) => {
+    const betrag = centAusText(q("#nBetrag").value);
+    const steuer = zahl(q("#nSteuer").value);
+    const umsatzText = q("#nUmsatz").value.trim();
+    const umsatzEigen = umsatzText ? centAusText(umsatzText) : null;
+    if (betrag === null || steuer === null || steuer < 0 || steuer > 100 || (umsatzText && umsatzEigen === null)) {
+      q("#nErgebnis").innerHTML = `<p class="muted">Bitte gültige Zahlen eintragen.</p>`; return;
+    }
+    const x = nettoRechnen({ betrag, mitFix: q("#nFix").checked, mitLaufend: q("#nLaufend").checked, steuer,
+      umsatz: umsatzEigen ?? auto.summe, fixJahr, laufend });
+    const prozent = (v) => (v * 100).toLocaleString("de-DE", { maximumFractionDigits: 1 }) + " %";
+    q("#nErgebnis").innerHTML = `
+      <div class="kalk-zahl"><span>Betrag</span><strong>${euro(betrag)}</strong></div>
+      <div class="kalk-zahl"><span>Kostenanteil (${prozent(x.quote)})</span><strong>− ${euro(x.kostenAnteil)}</strong></div>
+      <div class="kalk-zahl"><span>Gewinn vor Steuern</span><strong>${euro(x.gewinn)}</strong></div>
+      <div class="kalk-zahl"><span>Steuern ${esc(String(steuer).replace(".", ","))} %</span><strong>− ${euro(x.steuern)}</strong></div>
+      <div class="kalk-zahl gross"><span>bleibt netto voraussichtlich</span><strong>${euro(x.netto)}</strong></div>
+      ${umsatzEigen === null && x.quote >= 0.5 ? `<div class="hinweis warn">Bisher ist wenig Umsatz erfasst, deshalb ist der Kostenanteil sehr hoch. Trag oben deinen geplanten Jahresumsatz ein, dann wird es realistischer.</div>` : ""}
+      <p class="muted klein">Kostenanteil: Kosten ${euro(x.kosten)} im Jahr geteilt durch Umsatz ${euro(x.basis)} = ${prozent(x.quote)} von jedem Euro. Grobe Schätzung, ersetzt keine Steuerberatung.</p>
+      ${q("#nFix").checked && q("#nLaufend").checked && fixJahr && laufend ? `<p class="muted klein">Fixkosten, die du schon bezahlt und als Ausgabe eingetragen hast, zählen sonst doppelt.</p>` : ""}`;
+    if (speichernJa) {
+      Object.assign(e, { nettoMitFix: q("#nFix").checked, nettoMitLaufend: q("#nLaufend").checked, nettoSteuer: steuer, nettoUmsatz: umsatzEigen });
+      await speichern();
+    }
+  };
+  for (const id of ["nBetrag", "nSteuer", "nUmsatz"]) { q("#" + id).oninput = () => rechne(false); q("#" + id).onchange = () => rechne(true); }
+  for (const id of ["nFix", "nLaufend"]) q("#" + id).onchange = () => rechne(true);
+  rechne(false);
 }
 
 // ---------- Fahrten (seit 1.2.0) ----------
