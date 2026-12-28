@@ -10,7 +10,7 @@ import { KATEGORIEN, MONATE, naechsteBelegNr, jahresdaten, jahresCsv, jahresHtml
 import { ZUHAUSE, STANDARD_ANLASS, kmText, km10AusText, betragFuer, orteAbgleichen, zuhauseOrt, ortVon, zielText, streckeSchluessel, gemerkt,
   haeufigkeit, vorschlagFuer, kuerzelAm, fehlendeTage, routeKurz, jahresFahrten, fahrtenCsv, fahrtenHtml } from "./fahrten.js";
 
-const VERSION = "1.8.0";
+const VERSION = "1.9.0";
 const SPERRE_MS = 10 * 60 * 1000;
 const BACKUP_TAGE = 14;
 const ZWECK_TRESOR = "mpp-tresor";
@@ -43,8 +43,8 @@ function standardDaten() {
       belegZaehler: {},    // je Jahr letzte vergebene Belegnummer
       // Fahrten (seit 1.2.0): leere Zuhause-Adresse = Briefkopf-Adresse
       fahrtZuhauseStrasse: "", fahrtZuhausePlzOrt: "", kennzeichen: "", kuerzelZeigen: false, fahrtIgnoriert: [],
-      // Netto-Rechner (seit 1.8.0): Steuersatz in Prozent, Umsatz pro Jahr für die Kostenverteilung (null = automatisch)
-      nettoSteuer: 46, nettoUmsatz: null, nettoMitFix: true, nettoMitLaufend: true,
+      // Netto-Rechner (seit 1.8.0): Steuersatz in Prozent, welche Kosten abgezogen werden
+      nettoSteuer: 46, nettoMitFix: true, nettoMitLaufend: true,
     },
     patienten: [], rezepte: [], behandlungen: [], rechnungen: [], ausgaben: [],
     orte: [], strecken: {}, fahrten: [],
@@ -1765,20 +1765,10 @@ function viewFixkostenForm(id) {
   };
 }
 
-// Umsatz des laufenden Jahres für die Kostenverteilung (automatisch):
-// Rechnungen dieses Jahres (nicht storniert) + was aus offenen Rezepten noch abgerechnet wird.
-function umsatzAutomatisch(jahr) {
-  const rechnungen = daten.rechnungen.filter((x) => x.status !== "storniert" && (x.datum || "").startsWith(jahr)).reduce((s, x) => s + x.betrag, 0);
-  let offen = 0;
-  for (const r of daten.rezepte) {
-    if (r.abgeschlossen) continue;
-    const ab = daten.rechnungen.filter((y) => y.rezeptId === r.id && y.status !== "storniert").reduce((s, y) => s + y.betrag, 0);
-    offen += Math.max(0, kalkFuer(r).gesamt - ab);
-  }
-  return { rechnungen, offen, summe: rechnungen + offen };
-}
+// Netto-Rechnung (seit 1.9.0 ohne freie Eingabe): Grundlage ist der Wert der eingetippten Rezepte eines Jahres
+// (Ausstellungsdatum). Die Kosten des Jahres werden anteilig auf diesen Umsatz verteilt, danach Steuern auf den Rest.
+const rezeptWert = (r) => prognose([r]).erwartet;
 
-// Netto-Rechnung: Kosten werden anteilig nach Umsatz verteilt, danach Steuern auf den Rest.
 function nettoRechnen({ betrag, mitFix, mitLaufend, steuer, umsatz, fixJahr, laufend }) {
   const kosten = (mitFix ? fixJahr : 0) + (mitLaufend ? laufend : 0);
   const basis = Math.max(umsatz, betrag, 1);
@@ -1792,56 +1782,51 @@ function nettoRechnen({ betrag, mitFix, mitLaufend, steuer, umsatz, fixJahr, lau
 function viewNetto(rezeptId) {
   const r = rezeptId ? rezept(rezeptId) : null;
   const e = E();
-  const jahr = String(new Date().getFullYear());
-  const auto = umsatzAutomatisch(jahr);
-  const fixJahr = daten.fixkosten.filter((f) => f.aktiv).reduce((s, f) => s + fixJahresbetrag(f), 0);
+  const params = new URLSearchParams((location.hash.split("?")[1]) || "");
+  const jahre = [...new Set([String(new Date().getFullYear()), ...daten.rezepte.map((x) => (x.ausstellung || "").slice(0, 4)).filter(Boolean)])].sort().reverse();
+  const jahr = r ? (r.ausstellung || heuteIso()).slice(0, 4) : (jahre.includes(params.get("jahr")) ? params.get("jahr") : jahre[0]);
+  const rzJahr = daten.rezepte.filter((x) => (x.ausstellung || "").startsWith(jahr));
+  const umsatz = prognose(rzJahr).erwartet;
+  const betrag = r ? rezeptWert(r) : umsatz;
+  const fixJahr = daten.fixkosten.filter((f) => f.aktiv).reduce((s2, f) => s2 + fixJahresbetrag(f), 0);
   const laufend = jahresdaten(daten, jahr).summeAus;
   const p = r ? patient(r.patientId) : null;
-  const vorbelegt = r ? kalkFuer(r).gesamt : prognose(daten.rezepte.filter((x) => !x.abgeschlossen)).erwartet - prognose(daten.rezepte.filter((x) => !x.abgeschlossen)).bezahlt;
   layout("Netto", `
     ${r ? "" : steuerUmschalter("netto")}
     <div class="card">
-      <h1>Was bleibt netto?</h1>
+      <div class="zeile-oben"><h1>Was bleibt netto?</h1>
+        ${r ? "" : `<select id="nJahr" class="jahr-wahl" aria-label="Jahr">${jahre.map((j) => `<option ${j === jahr ? "selected" : ""}>${j}</option>`).join("")}</select>`}</div>
       ${r ? `<p class="muted">${esc(patientMitAnrede(p))} · Rezept vom ${esc(datumDe(r.ausstellung))}</p>` : ""}
-      ${feld("nBetrag", r ? "Betrag des Rezepts in €" : "Betrag in € (vorbelegt: was aus offenen Rezepten noch hereinkommt)", centAlsText(Math.max(0, vorbelegt)), "text", 'inputmode="decimal"')}
+      <div class="kalk-zahl"><span>${r ? "Wert dieses Rezepts" : `Wert aller Rezepte ${esc(jahr)}`}</span><strong>${euro(betrag)}</strong></div>
+      ${r ? `<div class="kalk-zahl"><span>Wert aller Rezepte ${esc(jahr)}</span><strong>${euro(umsatz)}</strong></div>` : ""}
+      <p class="muted klein">${rzJahr.length} Rezept${rzJahr.length === 1 ? "" : "e"} mit Ausstellungsdatum ${esc(jahr)}. Mit Kostenvoranschlag zählen dessen Preise, ohne die Preise des Rezepts, bei abgeschlossenen Rezepten das Abgerechnete.</p>
       <label class="check"><input type="checkbox" id="nFix" ${e.nettoMitFix ? "checked" : ""}> Fixkosten abziehen (${euro(fixJahr)} im Jahr)</label>
-      <label class="check"><input type="checkbox" id="nLaufend" ${e.nettoMitLaufend ? "checked" : ""}> laufende Kosten abziehen (Ausgaben und Fahrten ${esc(jahr)} bisher: ${euro(laufend)})</label>
-      <div class="row">
-        <div>${feld("nSteuer", "Steuern in %", String(e.nettoSteuer).replace(".", ","), "text", 'inputmode="decimal"')}</div>
-        <div>${feld("nUmsatz", "Umsatz im Jahr in €", e.nettoUmsatz === null || e.nettoUmsatz === undefined ? "" : centAlsText(e.nettoUmsatz), "text", `inputmode="decimal" placeholder="automatisch ${esc(centAlsText(auto.summe))}"`)}</div>
-      </div>
-      <p class="muted klein">Umsatz leer lassen = automatisch: Rechnungen ${esc(jahr)} (${euro(auto.rechnungen)}) plus was aus offenen Rezepten noch abgerechnet wird (${euro(auto.offen)}).</p>
+      <label class="check"><input type="checkbox" id="nLaufend" ${e.nettoMitLaufend ? "checked" : ""}> laufende Kosten abziehen (Ausgaben und Fahrten ${esc(jahr)}: ${euro(laufend)})</label>
+      ${feld("nSteuer", "Steuern in %", String(e.nettoSteuer).replace(".", ","), "text", 'inputmode="decimal"')}
     </div>
     <div class="card summe-karte" id="nErgebnis"></div>
-    <div id="msg"></div>
   `, { zurueck: r ? `#/rezept/${r.id}` : null });
-  const zahl = (t) => { const v = parseFloat(String(t).replace(",", ".")); return Number.isFinite(v) ? v : null; };
+  if (q("#nJahr")) q("#nJahr").onchange = () => geh(`#/netto?jahr=${q("#nJahr").value}`);
   const rechne = async (speichernJa) => {
-    const betrag = centAusText(q("#nBetrag").value);
-    const steuer = zahl(q("#nSteuer").value);
-    const umsatzText = q("#nUmsatz").value.trim();
-    const umsatzEigen = umsatzText ? centAusText(umsatzText) : null;
-    if (betrag === null || steuer === null || steuer < 0 || steuer > 100 || (umsatzText && umsatzEigen === null)) {
-      q("#nErgebnis").innerHTML = `<p class="muted">Bitte gültige Zahlen eintragen.</p>`; return;
-    }
-    const x = nettoRechnen({ betrag, mitFix: q("#nFix").checked, mitLaufend: q("#nLaufend").checked, steuer,
-      umsatz: umsatzEigen ?? auto.summe, fixJahr, laufend });
+    const steuer = parseFloat(q("#nSteuer").value.replace(",", "."));
+    if (!Number.isFinite(steuer) || steuer < 0 || steuer > 100) { q("#nErgebnis").innerHTML = `<p class="muted">Bitte einen Steuersatz zwischen 0 und 100 eintragen.</p>`; return; }
+    const x = nettoRechnen({ betrag, mitFix: q("#nFix").checked, mitLaufend: q("#nLaufend").checked, steuer, umsatz, fixJahr, laufend });
     const prozent = (v) => (v * 100).toLocaleString("de-DE", { maximumFractionDigits: 1 }) + " %";
     q("#nErgebnis").innerHTML = `
-      <div class="kalk-zahl"><span>Betrag</span><strong>${euro(betrag)}</strong></div>
+      <div class="kalk-zahl"><span>${r ? "Rezeptwert" : "Wert aller Rezepte"}</span><strong>${euro(betrag)}</strong></div>
       <div class="kalk-zahl"><span>Kostenanteil (${prozent(x.quote)})</span><strong>− ${euro(x.kostenAnteil)}</strong></div>
       <div class="kalk-zahl"><span>Gewinn vor Steuern</span><strong>${euro(x.gewinn)}</strong></div>
       <div class="kalk-zahl"><span>Steuern ${esc(String(steuer).replace(".", ","))} %</span><strong>− ${euro(x.steuern)}</strong></div>
       <div class="kalk-zahl gross"><span>bleibt netto voraussichtlich</span><strong>${euro(x.netto)}</strong></div>
-      ${umsatzEigen === null && x.quote >= 0.5 ? `<div class="hinweis warn">Bisher ist wenig Umsatz erfasst, deshalb ist der Kostenanteil sehr hoch. Trag oben deinen geplanten Jahresumsatz ein, dann wird es realistischer.</div>` : ""}
-      <p class="muted klein">Kostenanteil: Kosten ${euro(x.kosten)} im Jahr geteilt durch Umsatz ${euro(x.basis)} = ${prozent(x.quote)} von jedem Euro. Grobe Schätzung, ersetzt keine Steuerberatung.</p>
+      <p class="muted klein">Kostenanteil: Kosten ${euro(x.kosten)} im Jahr geteilt durch den Wert aller Rezepte ${euro(x.basis)} = ${prozent(x.quote)} von jedem Euro. Grobe Schätzung, ersetzt keine Steuerberatung.</p>
+      ${x.quote >= 1 ? `<div class="hinweis warn">Die Kosten sind höher als der Wert aller Rezepte ${esc(jahr)}. Es bleibt nichts übrig.</div>` : ""}
       ${q("#nFix").checked && q("#nLaufend").checked && fixJahr && laufend ? `<p class="muted klein">Fixkosten, die du schon bezahlt und als Ausgabe eingetragen hast, zählen sonst doppelt.</p>` : ""}`;
     if (speichernJa) {
-      Object.assign(e, { nettoMitFix: q("#nFix").checked, nettoMitLaufend: q("#nLaufend").checked, nettoSteuer: steuer, nettoUmsatz: umsatzEigen });
+      Object.assign(e, { nettoMitFix: q("#nFix").checked, nettoMitLaufend: q("#nLaufend").checked, nettoSteuer: steuer });
       await speichern();
     }
   };
-  for (const id of ["nBetrag", "nSteuer", "nUmsatz"]) { q("#" + id).oninput = () => rechne(false); q("#" + id).onchange = () => rechne(true); }
+  q("#nSteuer").oninput = () => rechne(false); q("#nSteuer").onchange = () => rechne(true);
   for (const id of ["nFix", "nLaufend"]) q("#" + id).onchange = () => rechne(true);
   rechne(false);
 }
